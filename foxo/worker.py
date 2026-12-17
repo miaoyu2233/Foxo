@@ -125,6 +125,7 @@ except ImportError:
 try:
     from foxo.ocr_models import (
         is_directml_available,
+        get_jp_ui_model_path,
         get_japan_rec_model_paths,
         is_japan_rec_model_ready,
         get_fp16_sibling_path,
@@ -134,6 +135,9 @@ try:
 except ImportError:
     def is_directml_available():
         return False
+
+    def get_jp_ui_model_path():
+        return None
 
     def get_japan_rec_model_paths():
         return None, None
@@ -1655,7 +1659,8 @@ def _get_ocr():
         effective_rec_onnx = get_fp16_sibling_path(jp_onnx) if (use_fp16 and jp_onnx) else jp_onnx
         det_fp16_onnx = None if v5_det_onnx else (get_det_fp16_model_path() if use_fp16 else None)
         effective_det_onnx = v5_det_onnx or det_fp16_onnx
-        sig = (use_dml, effective_rec_onnx, jp_dict, effective_det_onnx)
+        ui_rec = get_jp_ui_model_path() if use_jp else None
+        sig = (use_dml, effective_rec_onnx, jp_dict, effective_det_onnx, ui_rec)
 
         if _state.ocr_model is None or _state.ocr_model_sig != sig:
             from rapidocr_onnxruntime import RapidOCR
@@ -1670,7 +1675,16 @@ def _get_ocr():
                 if jp_dict:
                     rapid_kwargs['rec_keys_path'] = jp_dict
             try:
-                _state.ocr_model = RapidOCR(**rapid_kwargs)
+                if ui_rec:
+                    try:
+                        ui_kwargs = dict(rapid_kwargs, rec_model_path=ui_rec)
+                        ui_kwargs.pop('rec_keys_path', None)
+                        _state.ocr_model = RapidOCR(**ui_kwargs)
+                    except Exception as error:
+                        print(f'[OCR] 日服 UI 模型加载失败，回退标准模型: {error}')
+                        _state.ocr_model = RapidOCR(**rapid_kwargs)
+                else:
+                    _state.ocr_model = RapidOCR(**rapid_kwargs)
             except Exception as e:
                 fp16_active = bool(det_fp16_onnx or (effective_rec_onnx and effective_rec_onnx != jp_onnx))
                 if fp16_active:
@@ -1748,7 +1762,7 @@ def _should_use_winrt(src_lang):
                 and config.get('use_directml', True)
                 and config.get('ocr_rapid_jp_model', True)
                 and is_directml_available()
-                and is_japan_rec_model_ready()):
+                and (is_japan_rec_model_ready() or get_jp_ui_model_path())):
             return False
     if not _HAS_WINRT_OCR or _winrt_ocr is None:
         return False

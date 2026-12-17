@@ -1,6 +1,8 @@
 """OCR 模型与显卡加速管理：PP-OCRv5 日文增强模型与 DirectML 检测/识别按需下载及解析"""
 
+import hashlib
 import os
+from functools import lru_cache
 import requests
 
 from foxo import config as _config_mod
@@ -78,6 +80,43 @@ def get_v5_det_model_path():
         try:
             if os.path.isfile(p) and os.path.getsize(p) >= JAPAN_REC_MIN_BYTES:
                 return p
+        except OSError:
+            continue
+    return None
+
+
+# 可选模型自带字符表，不使用 Mobile 词典或同目录中未经校验的 FP16 副本。
+JP_UI_MODELS = {
+    'ja_ui': ('PP-OCRv6_medium_rec_ja_ui.onnx',
+              'abbb15537320a055c2779fda9a71b7ec2def2bc968afbc8957ef77e1023ec61a'),
+    'ja_server': ('PP-OCRv5_server_rec_ja_ui.onnx',
+                  '5b8509e33c25553641f416fe94baf6918d0ffe05bc5e73152b5209a8344e11dc'),
+}
+
+
+@lru_cache(maxsize=8)
+def _model_digest(path, mtime_ns, size):
+    # 文件替换后重新校验，避免每帧读取整个模型。
+    digest = hashlib.sha256()
+    with open(path, 'rb') as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def get_jp_ui_model_path():
+    cfg = _config_mod.config
+    key = cfg.get('ocr_jp_ui_model')
+    if (not isinstance(key, str) or key not in JP_UI_MODELS or
+            cfg.get('src_lang', 'ja') != 'ja' or not cfg.get('ocr_rapid_jp_model', True)):
+        return None
+    filename, expected = JP_UI_MODELS[key]
+    for folder in _iter_ocr_model_dirs():
+        path = os.path.join(folder, filename)
+        try:
+            stat = os.stat(path)
+            if stat.st_size < 100 * 1024 * 1024 and _model_digest(path, stat.st_mtime_ns, stat.st_size) == expected:
+                return path
         except OSError:
             continue
     return None

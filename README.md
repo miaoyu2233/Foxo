@@ -95,6 +95,12 @@
 - **半精度 GPU 6 桶定形推理 (`ocr_directml_fp16=True`)**：随包预置 `ch_PP-OCRv5_rec_mobile_fp16.onnx`（体积缩减约 `49%`，异常时自动回退 FP32；`ch_PP-OCRv5_det_mobile.onnx` 检测模型保持 FP32 确保小字检出率）。识别阶段按行宽分组进入 `6` 个预热定长桶（窄行 `8x` `320/512/640`、宽行 `4x` `896/1152/1536`）并复用预分配张量，配合日文模式 `cp932` CTC 解码过滤非日文简体误识字符、同行碎片合并与脏矩形跳过，大幅提升描边小字准确率并降低切屏延迟。
 - **智能路由与开箱内置 (`ocr_engine='auto'`)**：检测到 `DirectML` GPU（兼容 NVIDIA / AMD / Intel 独显与核显）与本地 PP-OCRv5 模型就绪时自动优先启用 RapidOCR GPU（`enable_mem_pattern=False` + 线程安全推理，保留 v4 回退）；未就绪时自动回退零显存占用的 Windows 原生 WinRT OCR（支持大图条带防漏检）或 CPU RapidOCR。`Foxo-Setup.exe` 安装包已完整内置模型与词典，无需额外下载即可直接运行；源码用户也可在 **设置 -> 性能** 一键拉取至 `models/ocr/`。
 
+#### 可选的日服 UI 识别与数字词条
+
+Windows 用户可从 [日服版模型附件](https://github.com/ExpGiftia/Foxo/releases/tag/v0.4.0) 单独下载 PP-OCRv6 medium 或 PP-OCRv5 server 日文专项包。将其中的 `PP-OCRv6_medium_rec_ja_ui.onnx` 或 `PP-OCRv5_server_rec_ja_ui.onnx` 解压至程序旁的 `models/ocr/`，在「设置 → 性能」启用日文增强模型并选择对应的 RapidOCR 日文识别模型。保留随包的版权声明。模型仅用于日语，缺失、校验失败或加载出错时回退到原有识别流程。程序不会自动下载这两个模型。
+
+游戏包的 `terms` 支持带标签的数字模板。例如 `"残り{0}回": "剩余{0}次"` 可将「残り12回」替换为「剩余12次」。同一占位符必须对应相同数值，纯数字模板和有多种译法的匹配会跳过。
+
 ### 网络 / 本地双模式、高速缓存与词库引擎
 
 - **网络 / 本地双模式 (`translation_mode`)**：主页右上角支持一键切换 **网络翻译** 与 **本地翻译**。本地模式不校验、不调用任何在线 API，完全离线利用游戏词库包、通用词典与本地持久化缓存进行匹配，未命中条目保持原文不遮挡。

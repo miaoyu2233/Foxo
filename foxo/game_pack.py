@@ -17,7 +17,8 @@ import json
 import csv
 import threading
 import unicodedata
-from collections import OrderedDict
+from collections import Counter, OrderedDict
+from itertools import chain
 from difflib import SequenceMatcher
 
 try:
@@ -102,6 +103,45 @@ _RE_SET_BONUS_LINE = re.compile(
 # 装备/属性后缀（如 "雲嘯風吟+10" / "風属性ダメージ増幅 +24.3%" / "EX強度 Lv.2"）
 _RE_ENHANCE_OR_STAT_SUFFIX = re.compile(r'^(.+?)\s*[+＋]\s*(\d+(?:\.\d+)?[%％]?)\s*$')
 _RE_LEVEL_SUFFIX = re.compile(r'^(.+?)\s+(Lv\.?\s*\d+)\s*$', re.IGNORECASE)
+
+
+_LOCAL_NUMBER = re.compile(r'(\{\d+\}|\d+(?:[.,]\d+)*)')
+
+
+def _local_numeric_templates(terms):
+    templates = {}
+    for source, translation in terms.items():
+        if not isinstance(translation, str):
+            continue
+        slots = set(_RE_PLACEHOLDER.findall(source))
+        if not slots or slots != set(_RE_PLACEHOLDER.findall(translation)):
+            continue
+        parts = _LOCAL_NUMBER.split(source)
+        # At least one visible word is needed to identify a label on screen.
+        letters = ''.join(ch for part in parts[::2] for ch in part if ch.isalpha())
+        # A bare possessive particle between numbers is not a recognizable UI label.
+        if not letters or letters == 'の':
+            continue
+        templates.setdefault(tuple(parts[::2]), []).append((parts[1::2], translation))
+    return templates
+
+
+def _fill_local_numbers(text, templates):
+    if not templates or '{' in text or not _RE_NUM.search(text):
+        return None
+    parts = _LOCAL_NUMBER.split(text)
+    matches = set()
+    for slots, translation in templates.get(tuple(parts[::2]), ()):
+        values = {}
+        for slot, actual in zip(slots, parts[1::2]):
+            if slot.startswith('{'):
+                if values.setdefault(slot, actual) != actual:
+                    break
+            elif slot != actual:
+                break
+        else:
+            matches.add(_RE_PLACEHOLDER.sub(lambda match: values[match[0]], translation))
+    return matches.pop() if len(matches) == 1 else None
 
 
 def _strip_kana_diacritics(text):
@@ -282,6 +322,8 @@ class GamePack:
                     # 存在不同译文碰撞时标记为 None，禁止去浊音兜底误配
                     self._terms_kana_base[base_k] = None
 
+        self._numeric_terms = _local_numeric_templates(self._terms_exact)
+
         # 2. 长文本与配对直替描述（技能/装备/灵子/料理/道具描述）模板索引 + 无歧义去浊音 + 2-gram 倒排模糊匹配索引
         self._entry_exact = {}        # raw_src -> dst
         self._entry_skel = {}         # norm_skeleton -> (dst_template, expected_num_count)
@@ -320,7 +362,7 @@ class GamePack:
                         self._fuzzy_ngram_index.setdefault(bg, []).append(cand_idx)
 
     def match_term(self, text):
-        if not text:
+        if not text or not self._terms_exact:
             return None
         key = text.strip()
         if key in self._terms_exact:
@@ -335,8 +377,12 @@ class GamePack:
             if hit is not None:
                 return hit
         if len(norm_k) >= 3 and _RE_HAS_KANA.search(norm_k):
-            return self._terms_kana_base.get(_strip_kana_diacritics(norm_k))
-        return None
+            hit = self._terms_kana_base.get(_strip_kana_diacritics(norm_k))
+            if hit is not None:
+                return hit
+        if not self._numeric_terms or key in self._entry_exact:
+            return None
+        return _fill_local_numbers(key, self._numeric_terms)
 
     def _recall_prefix_candidates(self, q_skel, q_bigrams=None, counts=None):
         """按 2-gram 倒排召回截断前缀候选（大词库免线性全扫）"""
@@ -347,10 +393,7 @@ class GamePack:
         if not q_bigrams:
             return []
         if counts is None:
-            counts = {}
-            for bg in q_bigrams:
-                for idx in self._fuzzy_ngram_index.get(bg, ()):
-                    counts[idx] = counts.get(idx, 0) + 1
+            counts = Counter(chain.from_iterable(self._fuzzy_ngram_index.get(bg, ()) for bg in q_bigrams))
         if not counts:
             return []
         min_hits = max(4, int(len(q_bigrams) * 0.45))
@@ -512,23 +555,25 @@ class GamePack:
             q_bigrams = _char_bigrams(norm_skel)
             if not q_bigrams:
                 return None
-            counts = {}
-            for bg in q_bigrams:
-                for idx in self._fuzzy_ngram_index.get(bg, ()):
-                    counts[idx] = counts.get(idx, 0) + 1
+            counts = Counter(chain.from_iterable(self._fuzzy_ngram_index.get(bg, ()) for bg in q_bigrams))
             if not counts:
                 return None
             min_hits = max(2, int(len(q_bigrams) * 0.35))
-            len_matched = [
-                (c, idx)
-                for idx, c in counts.items()
-                if abs(q_len - len(self._fuzzy_candidates[idx][0]))
-                <= max(q_len, len(self._fuzzy_candidates[idx][0])) * 0.25
-            ]
-            ranked = sorted(((c, idx) for c, idx in len_matched if c >= min_hits), reverse=True)
-            if not ranked:
-                ranked = sorted(len_matched, reverse=True)
-            candidates = [self._fuzzy_candidates[idx] for _, idx in ranked[:32]]
+            # 按命中数分桶，避免为每个候选构造排序元组。相同分数仍按索引降序。
+            buckets = {}
+            for idx, hits in counts.items():
+                length = len(self._fuzzy_candidates[idx][0])
+                if abs(q_len - length) <= max(q_len, length) * 0.25:
+                    buckets.setdefault(hits, []).append(idx)
+            candidates = []
+            cutoff = min_hits if max(buckets, default=0) >= min_hits else 0
+            for hits in sorted(buckets, reverse=True):
+                if hits < cutoff:
+                    break
+                for idx in sorted(buckets[hits], reverse=True)[:32 - len(candidates)]:
+                    candidates.append(self._fuzzy_candidates[idx])
+                if len(candidates) == 32:
+                    break
 
         best_ratio = 0.0
         best_match = None

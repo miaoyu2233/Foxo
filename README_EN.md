@@ -58,6 +58,12 @@ Foxo ships pre-tuned for Azur Promilia's 3D dynamic backgrounds and stylized Jap
 - **FP16 6-Bucket Fixed-Shape Inference (`ocr_directml_fp16=True`)**: Ships with `ch_PP-OCRv5_rec_mobile_fp16.onnx` (~`49%` smaller, auto-falling back to FP32 if needed while keeping `ch_PP-OCRv5_det_mobile.onnx` in FP32 for recall). Recognized text lines are grouped into `6` pre-warmed fixed-shape buckets (narrow `8x` `320/512/640`, wide `4x` `896/1152/1536`) with preallocated tensor buffers, `cp932` CTC character filtering in Japanese mode, same-row fragment merging, and box-level dirty-rect skipping to boost outlined text accuracy and eliminate menu stalls.
 - **Smart Routing & Bundled Models (`ocr_engine='auto'`)**: Automatically prioritizes RapidOCR DirectML GPU (NVIDIA / AMD / Intel) with local PP-OCRv5 weights (keeping v4 fallback), falling back seamlessly to zero-VRAM Windows WinRT OCR (with large-frame tiling) or CPU RapidOCR. The `Foxo-Setup.exe` installer pre-bundles DirectML and the PP-OCRv5 Mobile FP16/FP32 weights; source users can also pull weights in **Settings -> Performance**.
 
+#### Optional Japanese UI recognizers and numeric terms
+
+On Windows, download either Japanese UI model from the [JP fork's model assets](https://github.com/ExpGiftia/Foxo/releases/tag/v0.4.0). Extract `PP-OCRv6_medium_rec_ja_ui.onnx` or `PP-OCRv5_server_rec_ja_ui.onnx` into `models/ocr/` beside the executable and keep the bundled notices. In Settings → Performance, enable Japanese enhancement and select the matching RapidOCR recognizer. These models only apply to Japanese input. Missing, invalid or unloadable weights fall back to the original recognition path. Neither file is downloaded automatically.
+
+Game pack `terms` accept labeled numeric templates. For example, `"残り{0}回": "{0} attempts left"` translates 残り12回 to “12 attempts left”. Repeated slots must agree. Numeric-only labels and ambiguous translations are skipped.
+
 ### Online / Offline Dual Mode, L1+WAL Cache & `rapidfuzz` Packs
 
 - **Online / Offline Local Mode (`translation_mode`)**: Switch instantly on the Home bar. **Local** mode makes zero network API calls and resolves text strictly via the active game pack, general dictionary, and local cache (leaving misses untouched).

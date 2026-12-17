@@ -128,6 +128,7 @@ try:
         is_japan_rec_model_ready,
         download_japan_rec_model,
         get_active_ocr_model_version,
+        get_jp_ui_model_path,
     )
     _DIRECTML_AVAILABLE = is_directml_available()
 except ImportError:
@@ -138,6 +139,9 @@ except ImportError:
 
     def download_japan_rec_model(*_a, **_kw):
         raise RuntimeError('ocr_models module missing')
+
+    def get_jp_ui_model_path():
+        return None
 
     def get_active_ocr_model_version():
         return ''
@@ -4013,6 +4017,12 @@ class SettingsPanel(QFrame):
         if lbl is None or btn is None:
             return
         dml_txt = tr('DirectML GPU 已就绪') if _DIRECTML_AVAILABLE else tr('DirectML 未启用（CPU 模式）')
+        if get_jp_ui_model_path():
+            lbl.setText(f'{dml_txt}  ·  ' + tr('日服 UI 模型校验通过'))
+            lbl.setStyleSheet('color: #1F8E3D; background: transparent; border: none;')
+            btn.setText(tr('日文模型已就绪'))
+            btn.setEnabled(False)
+            return
         ready = is_japan_rec_model_ready()
         if ready:
             ver = get_active_ocr_model_version()
@@ -4143,6 +4153,18 @@ class SettingsPanel(QFrame):
         self._cap_engine_combo = cap_combo
         self._add_combo_row(target_layout, tr('截图引擎'), cap_combo)
 
+        jp_combo = NoWheelComboBox()
+        jp_combo.addItem(tr('默认模型'), 'default')
+        jp_combo.addItem('PP-OCRv6 medium · JP UI', 'ja_ui')
+        jp_combo.addItem('PP-OCRv5 server · JP UI', 'ja_server')
+        jp_combo.setCurrentIndex(max(0, jp_combo.findData(config.get('ocr_jp_ui_model', 'default'))))
+        jp_combo.currentIndexChanged.connect(
+            lambda _i: self._on_perf_toggle('ocr_jp_ui_model', jp_combo.currentData())
+        )
+        self._add_combo_row(
+            target_layout, tr('RapidOCR 日文识别'), jp_combo,
+            desc=tr('可选日服 UI 模型放入 models/ocr。未安装或校验失败时使用默认模型。'),
+        )
         self._add_ocr_gpu_model_bar(target_layout)
 
     def _build_perf_tab(self):
@@ -4441,7 +4463,7 @@ class SettingsPanel(QFrame):
     def _on_perf_toggle(self, key, value):
         config[key] = value
         save_config(config)
-        if key in ('use_directml', 'ocr_rapid_jp_model'):
+        if key in ('use_directml', 'ocr_rapid_jp_model', 'ocr_jp_ui_model'):
             reset_ocr_engine()
             reset_dedup_state()
             self._refresh_ocr_gpu_model_bar()

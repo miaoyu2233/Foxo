@@ -860,6 +860,11 @@ _TRANSLATIONS = {
     'DirectML 未启用（CPU 模式）': {'en': 'DirectML Unavailable (CPU Mode)'},
     '日文 PP-OCRv4 模型：已就绪': {'en': 'JP PP-OCRv4 Model: Ready'},
     'PP-OCRv5 日文增强模型：已就绪': {'en': 'PP-OCRv5 JP-Enhanced Model: Ready'},
+    '日服 UI 模型校验通过': {'en': 'JP UI model verified'},
+    'RapidOCR 日文识别': {'en': 'RapidOCR Japanese recognition'},
+    '可选日服 UI 模型放入 models/ocr。未安装或校验失败时使用默认模型。': {
+        'en': 'Place optional JP UI models in models/ocr. Missing or invalid files use the default model.'
+    },
     '日文模型已就绪': {'en': 'JP Model Ready'},
     '日文 PP-OCRv4 模型：未下载': {'en': 'JP PP-OCRv4 Model: Not Downloaded'},
     'PP-OCRv5 日文增强模型：未下载': {'en': 'PP-OCRv5 JP-Enhanced Model: Not Downloaded'},
