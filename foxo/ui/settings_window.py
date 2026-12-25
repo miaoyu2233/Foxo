@@ -4962,15 +4962,38 @@ class SettingsPanel(QFrame):
             return 'PP-OCRv5 Server'
         return 'PP-OCRv5'
 
+    @staticmethod
+    def _jp_ui_model_desc(model_key: str) -> str:
+        if model_key == 'ja_ui':
+            return tr(
+                '日服 UI 微调版（FP32，约 67.4 MB）：PaddleOCR 15类同口径基座较默认 '
+                '日文 90.5%（+14.7 百分点）、屏幕 82.5%（+24.9 百分点）、均分 83.2%（+9.5 百分点）；'
+                'A100 ORT 单推理耗时 +11.2%（2.28 vs 2.05 ms），纯 CPU/DirectML FP32 更重（DirectML 未实测）。'
+            )
+        if model_key == 'ja_server':
+            return tr(
+                '日服 UI 微调版（FP32，约 76.2 MB）：PaddleOCR 15类同口径基座较默认 '
+                '屏幕 68.1%（+10.5 百分点）、艺术字 64.0%（+10.0 百分点）、均分 78.1%（+4.4 百分点），'
+                '基座日文 73.7%（-2.1 百分点，依赖 4,932 条日文菜单微调）；'
+                'A100 ORT 单推理耗时 +53.7%（3.15 vs 2.05 ms），纯 CPU/DirectML 开销最大（DirectML 未实测）。'
+            )
+        return tr(
+            '内置 PP-OCRv5 mobile（支持 DirectML FP16，约 8.4 MB）：实时速度最快、显存最低。'
+            'PaddleOCR 15类同口径基准：日文 75.8%、屏幕 57.6%、均分 73.7%；A100 ORT 单推理 2.05 ms。'
+        )
+
     def _refresh_ocr_gpu_model_bar(self):
         lbl = getattr(self, '_ocr_model_status_label', None)
         btn = getattr(self, '_ocr_model_btn', None)
-        if lbl is None or btn is None:
-            return
-        dml_txt = tr('DirectML GPU 已就绪') if _DIRECTML_AVAILABLE else tr('DirectML 未启用（CPU 模式）')
         sel_key = str(config.get('ocr_jp_ui_model', 'default') or 'default')
         if sel_key not in ('default', 'ja_ui', 'ja_server'):
             sel_key = 'default'
+        desc_lbl = getattr(self, '_jp_ui_model_desc_label', None)
+        if desc_lbl is not None:
+            desc_lbl.setText(self._jp_ui_model_desc(sel_key))
+        if lbl is None or btn is None:
+            return
+        dml_txt = tr('DirectML GPU 已就绪') if _DIRECTML_AVAILABLE else tr('DirectML 未启用（CPU 模式）')
         downloading = _is_thread_running(self._ocr_model_download_thread)
 
         if sel_key in ('ja_ui', 'ja_server'):
@@ -5168,47 +5191,57 @@ class SettingsPanel(QFrame):
 
         jp_combo = NoWheelComboBox()
         jp_items = (
-            (
-                'default',
-                tr('默认模型（推荐）'),
-                tr('内置 PP-OCRv5 Mobile（FP16）：实时速度最快、显存占用最低，PaddleOCR 官方基线行准确率 81.29%，适合绝大多数游戏'),
-            ),
-            (
-                'ja_ui',
-                'PP-OCRv6 medium',
-                tr(
-                    'PaddleOCR 官方基线：较 PP-OCRv5 server 提升 +5.1 个百分点（复杂多场景较默认 Mobile 约 +10 个百分点/+12% 相对），'
-                    '叠加 4,932 条日服菜单微调；FP32 推理较默认 Mobile FP16 GPU 约慢 15%-35%（CPU 约慢 30%-50%），需下载约 67.4 MB'
-                ),
-            ),
-            (
-                'ja_server',
-                'PP-OCRv5 server',
-                tr(
-                    'PaddleOCR 官方基线：86.38% 对比默认 81.29%（+5.1 个百分点/+6.3% 相对），'
-                    '叠加 4,932 条日服菜单微调；官方耗时较默认 Mobile 慢约 32%-38%（DirectML FP32 对比默认 FP16 约慢 40%-60%），需下载约 76.2 MB'
-                ),
-            ),
+            ('default', tr('默认模型（推荐）'), self._jp_ui_model_desc('default')),
+            ('ja_ui', 'PP-OCRv6 medium', self._jp_ui_model_desc('ja_ui')),
+            ('ja_server', 'PP-OCRv5 server', self._jp_ui_model_desc('ja_server')),
         )
         for idx, (key, name, tip) in enumerate(jp_items):
             jp_combo.addItem(name, key)
             jp_combo.setItemData(idx, tip, Qt.ToolTipRole)
-        jp_combo.setCurrentIndex(max(0, jp_combo.findData(config.get('ocr_jp_ui_model', 'default'))))
+        cur_jp_key = str(config.get('ocr_jp_ui_model', 'default') or 'default')
+        if cur_jp_key not in ('default', 'ja_ui', 'ja_server'):
+            cur_jp_key = 'default'
+        jp_combo.setCurrentIndex(max(0, jp_combo.findData(cur_jp_key)))
         jp_combo.currentIndexChanged.connect(
             lambda _i, c=jp_combo: self._on_perf_toggle('ocr_jp_ui_model', c.currentData() or 'default')
         )
         self._jp_ui_model_combo = jp_combo
-        self._add_combo_row(
-            target_layout,
-            tr('RapidOCR 日文识别'),
-            jp_combo,
-            desc=tr(
-                '推荐默认 PP-OCRv5 Mobile（速度最快）。PaddleOCR 官方基线参考（日服 UI 版额外经 4,932 条日文菜单微调）：'
-                'PP-OCRv6 medium 准确率约 +10 个百分点（+12% 相对），DirectML GPU 约慢 15%-35%；'
-                'PP-OCRv5 server 准确率 +5.1 个百分点（+6.3% 相对），DirectML GPU 约慢 40%-60%。'
-                '缺失或校验失败自动回退默认模型。'
-            ),
-        )
+
+        jp_row_w = QWidget()
+        jp_row_w.setStyleSheet('background: transparent;')
+        jp_row = QHBoxLayout(jp_row_w)
+        jp_row.setContentsMargins(0, 4, 0, 4)
+        jp_row.setSpacing(16)
+
+        jp_title_lbl = QLabel(tr('RapidOCR 日文识别'))
+        jp_title_lbl.setFont(ui_font(10.0, QFont.Medium))
+        jp_title_lbl.setStyleSheet('color: #1D1D1F;')
+        jp_title_lbl.setWordWrap(True)
+        jp_title_lbl.setMinimumHeight(36)
+        jp_title_lbl.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        jp_row.addWidget(jp_title_lbl, 1, Qt.AlignTop)
+
+        jp_ctrl_col_w = QWidget()
+        jp_ctrl_col_w.setStyleSheet('background: transparent;')
+        jp_ctrl_col_w.setFixedWidth(self._CTRL_COL_W)
+        jp_ctrl_col = QVBoxLayout(jp_ctrl_col_w)
+        jp_ctrl_col.setContentsMargins(0, 0, 0, 0)
+        jp_ctrl_col.setSpacing(5)
+
+        jp_combo.setFixedWidth(self._CTRL_COL_W)
+        jp_combo.setFixedHeight(36)
+        jp_ctrl_col.addWidget(jp_combo)
+
+        self._jp_ui_model_desc_label = QLabel(self._jp_ui_model_desc(cur_jp_key))
+        self._jp_ui_model_desc_label.setFont(ui_font(8.6, QFont.Medium))
+        self._jp_ui_model_desc_label.setStyleSheet('color: #8A827C; background: transparent;')
+        self._jp_ui_model_desc_label.setWordWrap(True)
+        self._jp_ui_model_desc_label.setFixedWidth(self._CTRL_COL_W)
+        self._jp_ui_model_desc_label.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Preferred)
+        jp_ctrl_col.addWidget(self._jp_ui_model_desc_label)
+
+        jp_row.addWidget(jp_ctrl_col_w, 0, Qt.AlignRight | Qt.AlignTop)
+        target_layout.addWidget(jp_row_w)
 
         self._add_ocr_gpu_model_bar(target_layout)
 

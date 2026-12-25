@@ -196,10 +196,9 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
             '编辑词库',
             'RapidOCR 日文识别',
             '默认模型（推荐）',
-            '内置 PP-OCRv5 Mobile（FP16）：实时速度最快、显存占用最低，PaddleOCR 官方基线行准确率 81.29%，适合绝大多数游戏',
-            'PaddleOCR 官方基线：较 PP-OCRv5 server 提升 +5.1 个百分点（复杂多场景较默认 Mobile 约 +10 个百分点/+12% 相对），叠加 4,932 条日服菜单微调；FP32 推理较默认 Mobile FP16 GPU 约慢 15%-35%（CPU 约慢 30%-50%），需下载约 67.4 MB',
-            'PaddleOCR 官方基线：86.38% 对比默认 81.29%（+5.1 个百分点/+6.3% 相对），叠加 4,932 条日服菜单微调；官方耗时较默认 Mobile 慢约 32%-38%（DirectML FP32 对比默认 FP16 约慢 40%-60%），需下载约 76.2 MB',
-            '推荐默认 PP-OCRv5 Mobile（速度最快）。PaddleOCR 官方基线参考（日服 UI 版额外经 4,932 条日文菜单微调）：PP-OCRv6 medium 准确率约 +10 个百分点（+12% 相对），DirectML GPU 约慢 15%-35%；PP-OCRv5 server 准确率 +5.1 个百分点（+6.3% 相对），DirectML GPU 约慢 40%-60%。缺失或校验失败自动回退默认模型。',
+            '内置 PP-OCRv5 mobile（支持 DirectML FP16，约 8.4 MB）：实时速度最快、显存最低。PaddleOCR 15类同口径基准：日文 75.8%、屏幕 57.6%、均分 73.7%；A100 ORT 单推理 2.05 ms。',
+            '日服 UI 微调版（FP32，约 67.4 MB）：PaddleOCR 15类同口径基座较默认 日文 90.5%（+14.7 百分点）、屏幕 82.5%（+24.9 百分点）、均分 83.2%（+9.5 百分点）；A100 ORT 单推理耗时 +11.2%（2.28 vs 2.05 ms），纯 CPU/DirectML FP32 更重（DirectML 未实测）。',
+            '日服 UI 微调版（FP32，约 76.2 MB）：PaddleOCR 15类同口径基座较默认 屏幕 68.1%（+10.5 百分点）、艺术字 64.0%（+10.0 百分点）、均分 78.1%（+4.4 百分点），基座日文 73.7%（-2.1 百分点，依赖 4,932 条日文菜单微调）；A100 ORT 单推理耗时 +53.7%（3.15 vs 2.05 ms），纯 CPU/DirectML 开销最大（DirectML 未实测）。',
             '模型已校验就绪',
             '{name} 日服 UI 模型：已就绪（SHA-256 已校验）',
             '{name} 已校验（仅日语且开启日文增强时生效）',
@@ -514,32 +513,56 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
                  patch('foxo.ui.settings_window.reset_dedup_state'):
                 set_language('zh-CN')
                 panel = SettingsPanel(logo_icon=QIcon())
+                panel.setAttribute(Qt.WA_DontShowOnScreen, True)
+                panel.resize(852, 560)
+                panel.show()
                 panel._switch_tab('perf')
                 self.app.processEvents()
 
                 combo = panel._jp_ui_model_combo
+                desc_lbl = panel._jp_ui_model_desc_label
                 self.assertIsNotNone(combo)
+                self.assertIsNotNone(desc_lbl)
                 self.assertEqual(combo.count(), 3)
                 self.assertEqual(combo.itemData(0), 'default')
                 self.assertIn('推荐', combo.itemText(0))
                 self.assertEqual(combo.itemData(1), 'ja_ui')
                 self.assertEqual(combo.itemData(2), 'ja_server')
-                self.assertIn('15%-35%', combo.itemData(1, Qt.ToolTipRole))
-                self.assertIn('40%-60%', combo.itemData(2, Qt.ToolTipRole))
+                self.assertIn('+11.2%', combo.itemData(1, Qt.ToolTipRole))
+                self.assertIn('+53.7%', combo.itemData(2, Qt.ToolTipRole))
 
-                perf_texts = ' '.join(lbl.text() for lbl in panel._content_frame.findChildren(QLabel))
-                self.assertIn('PP-OCRv6 medium', perf_texts)
-                self.assertIn('PP-OCRv5 server', perf_texts)
-                self.assertIn('+12%', perf_texts)
-                self.assertIn('+6.3%', perf_texts)
+                # 说明文字应位于下拉选框正下方同一右列容器，且仅展示当前选中模型
+                self.assertIs(desc_lbl.parentWidget(), combo.parentWidget())
+                self.assertGreaterEqual(desc_lbl.geometry().top(), combo.geometry().bottom())
+                self.assertLessEqual(abs(desc_lbl.geometry().left() - combo.geometry().left()), 2)
+                self.assertIn('75.8%', desc_lbl.text())
+                self.assertIn('2.05 ms', desc_lbl.text())
+                self.assertNotIn('+14.7', desc_lbl.text())
+                self.assertNotIn('+53.7%', desc_lbl.text())
 
-                # 切换至 ja_ui 且本地未下载时展示一键下载按钮
+                # 切换至 ja_ui：说明文字动态切换为 PP-OCRv6 medium，且未下载时展示一键下载按钮
                 with patch('foxo.ui.settings_window.is_jp_ui_model_downloaded', return_value=False):
                     combo.setCurrentIndex(1)
                     self.app.processEvents()
                     self.assertEqual(config['ocr_jp_ui_model'], 'ja_ui')
                     self.assertTrue(panel._ocr_model_btn.isEnabled())
                     self.assertIn('PP-OCRv6', panel._ocr_model_btn.text())
+                    self.assertIn('90.5%', desc_lbl.text())
+                    self.assertIn('+11.2%', desc_lbl.text())
+                    self.assertNotIn('+53.7%', desc_lbl.text())
+                    self.assertNotIn('8.4 MB', desc_lbl.text())
+
+                    # 切换至 ja_server：说明文字动态切换为 PP-OCRv5 server
+                    combo.setCurrentIndex(2)
+                    self.app.processEvents()
+                    self.assertEqual(config['ocr_jp_ui_model'], 'ja_server')
+                    self.assertIn('68.1%', desc_lbl.text())
+                    self.assertIn('+53.7%', desc_lbl.text())
+                    self.assertNotIn('90.5%', desc_lbl.text())
+
+                    # 切回 ja_ui 继续验证后台下载流程
+                    combo.setCurrentIndex(1)
+                    self.app.processEvents()
 
                 # 点击下载在后台线程调用 download_jp_ui_model，绝不阻塞主线程
                 main_tid = threading.get_ident()

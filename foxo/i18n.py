@@ -704,17 +704,14 @@ _TRANSLATIONS = {
     'PP-OCRv5 日文增强模型：已就绪': {'en': 'PP-OCRv5 JP-Enhanced Model: Ready'},
     'RapidOCR 日文识别': {'en': 'RapidOCR Japanese Recognition'},
     '默认模型（推荐）': {'en': 'Default Model (Recommended)'},
-    '内置 PP-OCRv5 Mobile（FP16）：实时速度最快、显存占用最低，PaddleOCR 官方基线行准确率 81.29%，适合绝大多数游戏': {
-        'en': 'Bundled PP-OCRv5 Mobile (FP16): fastest real-time speed and lowest VRAM, PaddleOCR official base line accuracy 81.29%, recommended for most games'
+    '内置 PP-OCRv5 mobile（支持 DirectML FP16，约 8.4 MB）：实时速度最快、显存最低。PaddleOCR 15类同口径基准：日文 75.8%、屏幕 57.6%、均分 73.7%；A100 ORT 单推理 2.05 ms。': {
+        'en': 'Bundled PP-OCRv5 mobile (DirectML FP16, ~8.4 MB): fastest real-time speed and lowest VRAM. PaddleOCR 15-cat benchmark: JP 75.8%, Screen 57.6%, Avg 73.7%; A100 ORT rec 2.05 ms.'
     },
-    'PaddleOCR 官方基线：较 PP-OCRv5 server 提升 +5.1 个百分点（复杂多场景较默认 Mobile 约 +10 个百分点/+12% 相对），叠加 4,932 条日服菜单微调；FP32 推理较默认 Mobile FP16 GPU 约慢 15%-35%（CPU 约慢 30%-50%），需下载约 67.4 MB': {
-        'en': 'PaddleOCR official base benchmark: +5.1 pp over PP-OCRv5 server (~+10 pp / +12% relative over Mobile on complex multi-scenario benchmarks), plus fine-tuning on 4,932 synthetic JP UI lines; FP32 runs ~15%-35% slower on GPU (~30%-50% slower on CPU) than default Mobile FP16 (~67.4 MB download)'
+    '日服 UI 微调版（FP32，约 67.4 MB）：PaddleOCR 15类同口径基座较默认 日文 90.5%（+14.7 百分点）、屏幕 82.5%（+24.9 百分点）、均分 83.2%（+9.5 百分点）；A100 ORT 单推理耗时 +11.2%（2.28 vs 2.05 ms），纯 CPU/DirectML FP32 更重（DirectML 未实测）。': {
+        'en': 'JP UI fine-tuned (FP32, ~67.4 MB): PaddleOCR 15-cat base vs default: JP 90.5% (+14.7pp), Screen 82.5% (+24.9pp), Avg 83.2% (+9.5pp); A100 ORT rec latency +11.2% (2.28 vs 2.05 ms), heavier on CPU/DirectML FP32 (DirectML unmeasured).'
     },
-    'PaddleOCR 官方基线：86.38% 对比默认 81.29%（+5.1 个百分点/+6.3% 相对），叠加 4,932 条日服菜单微调；官方耗时较默认 Mobile 慢约 32%-38%（DirectML FP32 对比默认 FP16 约慢 40%-60%），需下载约 76.2 MB': {
-        'en': 'PaddleOCR official base benchmark: 86.38% vs 81.29% default (+5.1 pp / +6.3% relative), plus fine-tuning on 4,932 synthetic JP UI lines; official latency ~32%-38% slower than Mobile (~40%-60% slower on DirectML FP32 vs default FP16; ~76.2 MB download)'
-    },
-    '推荐默认 PP-OCRv5 Mobile（速度最快）。PaddleOCR 官方基线参考（日服 UI 版额外经 4,932 条日文菜单微调）：PP-OCRv6 medium 准确率约 +10 个百分点（+12% 相对），DirectML GPU 约慢 15%-35%；PP-OCRv5 server 准确率 +5.1 个百分点（+6.3% 相对），DirectML GPU 约慢 40%-60%。缺失或校验失败自动回退默认模型。': {
-        'en': 'Default PP-OCRv5 Mobile is recommended (fastest). PaddleOCR official base benchmarks (JP UI weights add fine-tuning on 4,932 synthetic JP menu lines): PP-OCRv6 medium ~+10 pp (+12% rel.) accuracy, ~15%-35% slower on DirectML GPU; PP-OCRv5 server +5.1 pp (+6.3% rel.) accuracy, ~40%-60% slower on DirectML GPU. Missing or invalid files fall back to the default model.'
+    '日服 UI 微调版（FP32，约 76.2 MB）：PaddleOCR 15类同口径基座较默认 屏幕 68.1%（+10.5 百分点）、艺术字 64.0%（+10.0 百分点）、均分 78.1%（+4.4 百分点），基座日文 73.7%（-2.1 百分点，依赖 4,932 条日文菜单微调）；A100 ORT 单推理耗时 +53.7%（3.15 vs 2.05 ms），纯 CPU/DirectML 开销最大（DirectML 未实测）。': {
+        'en': 'JP UI fine-tuned (FP32, ~76.2 MB): PaddleOCR 15-cat base vs default: Screen 68.1% (+10.5pp), Artistic 64.0% (+10.0pp), Avg 78.1% (+4.4pp); base JP 73.7% (-2.1pp, relies on 4,932-line JP UI fine-tuning); A100 ORT rec latency +53.7% (3.15 vs 2.05 ms), heaviest on CPU/DirectML (DirectML unmeasured).'
     },
     '{name} 日服 UI 模型：已就绪（SHA-256 已校验）': {'en': '{name} JP UI Model: Ready (SHA-256 Verified)'},
     '{name} 已校验（仅日语且开启日文增强时生效）': {'en': '{name} Verified (Active for Japanese with JP enhancement enabled)'},
