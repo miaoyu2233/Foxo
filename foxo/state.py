@@ -5,6 +5,7 @@
 支持多实例和更好的测试性。
 """
 
+from collections import OrderedDict
 import threading
 
 
@@ -42,6 +43,8 @@ class TranslationState:
             self._stable_text_frames = 0
             self._empty_ocr_streak = 0
             self._last_frame_hash = None
+            self._retry_failures = OrderedDict()
+            self._retry_at = None
 
     def reset(self):
         """重置所有状态（含 OCR 会话引用；仅在显式完整重置时调用）"""
@@ -152,3 +155,45 @@ class TranslationState:
     def last_frame_hash(self, value):
         with self._lock:
             self._last_frame_hash = value
+
+    # ---- 有界失败退避重试状态（仅当前会话内存） ----
+    @property
+    def retry_at(self):
+        with self._lock:
+            return self._retry_at
+
+    @retry_at.setter
+    def retry_at(self, value):
+        with self._lock:
+            self._retry_at = value
+
+    @property
+    def retry_failures(self):
+        with self._lock:
+            return self._retry_failures
+
+    def clear_retry_state(self):
+        with self._lock:
+            self._retry_failures.clear()
+            self._retry_at = None
+
+    def is_text_in_backoff(self, text, now):
+        with self._lock:
+            entry = self._retry_failures.get(text)
+            return entry is not None and now < entry[1]
+
+    def record_translation_failures(self, attempted, missing, now):
+        """记录本轮翻译失败词条的有界退避（2s / 8s / 60s，静止页最多自动重试 2 次）"""
+        with self._lock:
+            for text in attempted:
+                count, _ = self._retry_failures.pop(text, (0, 0.0))
+                if text in missing:
+                    delay = (2.0, 8.0, 60.0)[min(count, 2)]
+                    self._retry_failures[text] = (count + 1, now + delay)
+            while len(self._retry_failures) > 512:
+                self._retry_failures.popitem(last=False)
+            self._retry_at = min(
+                (due for text, (count, due) in self._retry_failures.items()
+                 if text in missing and count < 3),
+                default=None,
+            )

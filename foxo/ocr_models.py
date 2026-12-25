@@ -1,6 +1,10 @@
 """OCR 模型与显卡加速管理：PP-OCRv5 日文增强模型与 DirectML 检测/识别按需下载及解析"""
 
+import hashlib
 import os
+import threading
+import zipfile
+from functools import lru_cache
 import requests
 
 from foxo import config as _config_mod
@@ -48,9 +52,10 @@ _dml_available_cache = None
 
 
 def invalidate_ocr_model_cache():
-    """清除 DirectML 可用性探测缓存"""
+    """重新探测 DirectML，并在下次使用可选模型时重新校验文件。"""
     global _dml_available_cache
     _dml_available_cache = None
+    _model_digest.cache_clear()
 
 
 def is_directml_available() -> bool:
@@ -94,6 +99,96 @@ def get_v5_det_model_path():
         except OSError:
             continue
     return None
+
+
+# 可选日服 UI 识别模型自带字符表，不使用 Mobile 词典或同目录中未经校验的 FP16 副本。
+JP_UI_MODEL_MAX_BYTES = 100 * 1024 * 1024
+
+JP_UI_MODELS = {
+    'ja_ui': (
+        'PP-OCRv6_medium_rec_ja_ui.onnx',
+        'abbb15537320a055c2779fda9a71b7ec2def2bc968afbc8957ef77e1023ec61a',
+    ),
+    'ja_server': (
+        'PP-OCRv5_server_rec_ja_ui.onnx',
+        '5b8509e33c25553641f416fe94baf6918d0ffe05bc5e73152b5209a8344e11dc',
+    ),
+}
+
+JP_UI_MODEL_META = {
+    'ja_ui': {
+        'filename': 'PP-OCRv6_medium_rec_ja_ui.onnx',
+        'sha256': 'abbb15537320a055c2779fda9a71b7ec2def2bc968afbc8957ef77e1023ec61a',
+        'asset_name': 'Foxo-OCR-JA-PP-OCRv6-medium-v1.zip',
+        'asset_sha256': '6714c93ccf81a298b3c58157d4623f73ec681f88f68e516f83f90d6679cae70e',
+        'asset_size': 67396604,
+        'url': 'https://github.com/ExpGiftia/Foxo/releases/download/v0.4.0/Foxo-OCR-JA-PP-OCRv6-medium-v1.zip',
+        'label': 'PP-OCRv6 medium',
+    },
+    'ja_server': {
+        'filename': 'PP-OCRv5_server_rec_ja_ui.onnx',
+        'sha256': '5b8509e33c25553641f416fe94baf6918d0ffe05bc5e73152b5209a8344e11dc',
+        'asset_name': 'Foxo-OCR-JA-PP-OCRv5-server-v1.zip',
+        'asset_sha256': 'b9b107f30db9bb2d7f54f338daf84297b516a5c538abb2c6931eb0e143b2f5e0',
+        'asset_size': 76239726,
+        'url': 'https://github.com/ExpGiftia/Foxo/releases/download/v0.4.0/Foxo-OCR-JA-PP-OCRv5-server-v1.zip',
+        'label': 'PP-OCRv5 server',
+    },
+}
+
+
+def get_jp_ui_model_urls(model_key: str) -> tuple:
+    """返回指定日服 UI 模型压缩包的镜像与 GitHub 官方回退下载 URL 列表"""
+    meta = JP_UI_MODEL_META.get(model_key)
+    if not meta:
+        return ()
+    base_url = meta['url']
+    mirrors = getattr(_config_mod, 'GITHUB_MIRRORS', ()) or ()
+    urls = [f"{m.rstrip('/')}/{base_url}" for m in mirrors if m]
+    urls.append(base_url)
+    return tuple(urls)
+
+
+@lru_cache(maxsize=8)
+def _model_digest(path, mtime_ns, size):
+    # 文件替换后重新校验，避免每帧读取整个模型。
+    digest = hashlib.sha256()
+    with open(path, 'rb') as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def find_verified_jp_ui_model(model_key: str):
+    """查找并校验指定日服 UI 模型文件（不依赖当前源语言开关），通过返回路径否则返回 None"""
+    if not isinstance(model_key, str) or model_key not in JP_UI_MODELS:
+        return None
+    filename, expected = JP_UI_MODELS[model_key]
+    for folder in _iter_ocr_model_dirs():
+        path = os.path.join(folder, filename)
+        try:
+            stat = os.stat(path)
+            if (stat.st_size < JP_UI_MODEL_MAX_BYTES
+                    and _model_digest(path, stat.st_mtime_ns, stat.st_size) == expected):
+                return path
+        except OSError:
+            continue
+    return None
+
+
+def is_jp_ui_model_downloaded(model_key: str) -> bool:
+    """判断指定日服 UI 模型是否已下载至本地并通过 SHA-256 校验"""
+    return find_verified_jp_ui_model(model_key) is not None
+
+
+def get_jp_ui_model_path():
+    cfg = _config_mod.config
+    key = cfg.get('ocr_jp_ui_model')
+    if (not isinstance(key, str) or key not in JP_UI_MODELS
+            or cfg.get('src_lang', 'ja') != 'ja'
+            or not cfg.get('ocr_rapid_jp_model', True)):
+        return None
+    return find_verified_jp_ui_model(key)
 
 
 def get_japan_rec_model_paths():
@@ -224,10 +319,20 @@ def _onnx_has_character_meta(onnx_path: str) -> bool:
         return False
 
 
-def _download_with_mirrors(urls, target_path, min_bytes=1, progress_cb=None, cancel_event=None, timeout=45):
-    """按镜像列表顺序流式下载到临时文件并校验最小体积后原子替换"""
-    tmp_path = target_path + '.tmp'
+def _download_with_mirrors(
+    urls,
+    target_path,
+    min_bytes=1,
+    progress_cb=None,
+    cancel_event=None,
+    timeout=45,
+    max_bytes=None,
+    expected_sha256=None,
+):
+    """按镜像列表顺序流式下载到临时文件，校验体积与可选 SHA-256 后原子替换"""
+    tmp_path = f'{target_path}.tmp.{os.getpid()}.{threading.get_ident()}'
     last_err = None
+    expected_hex = expected_sha256.lower() if expected_sha256 else None
     for url in urls:
         if cancel_event is not None and cancel_event.is_set():
             raise RuntimeError('下载已取消')
@@ -238,24 +343,40 @@ def _download_with_mirrors(urls, target_path, min_bytes=1, progress_cb=None, can
                 last_err = f'HTTP {resp.status_code} ({url})'
                 continue
             total = int(resp.headers.get('content-length') or 0)
+            if max_bytes is not None and total > max_bytes:
+                last_err = f'文件大小超出限制 ({total} bytes > {max_bytes})'
+                continue
             downloaded = 0
             last_cb = 0
+            hasher = hashlib.sha256() if expected_hex else None
+            exceeded = False
             with open(tmp_path, 'wb') as f:
                 for chunk in resp.iter_content(chunk_size=65536):
                     if cancel_event is not None and cancel_event.is_set():
                         raise RuntimeError('下载已取消')
                     if not chunk:
                         continue
-                    f.write(chunk)
                     downloaded += len(chunk)
+                    if max_bytes is not None and downloaded > max_bytes:
+                        exceeded = True
+                        break
+                    f.write(chunk)
+                    if hasher is not None:
+                        hasher.update(chunk)
                     if progress_cb is not None and (downloaded - last_cb >= 65536 or (total > 0 and downloaded >= total)):
                         last_cb = downloaded
                         try:
                             progress_cb(downloaded, total)
                         except Exception:
                             pass
+            if exceeded:
+                last_err = f'文件大小超出限制 (>{max_bytes} bytes)'
+                continue
             if downloaded < min_bytes:
                 last_err = f'文件大小异常 ({downloaded} bytes < {min_bytes})'
+                continue
+            if hasher is not None and hasher.hexdigest().lower() != expected_hex:
+                last_err = f'SHA-256 校验失败 ({url})'
                 continue
             if progress_cb is not None:
                 try:
@@ -280,6 +401,116 @@ def _download_with_mirrors(urls, target_path, min_bytes=1, progress_cb=None, can
                 except OSError:
                     pass
     raise RuntimeError(last_err or '模型下载失败')
+
+
+def download_jp_ui_model(
+    model_key: str,
+    dest_dir=None,
+    progress_cb=None,
+    cancel_event=None,
+    timeout=60,
+):
+    """内置下载、解压并校验指定日服 UI 识别模型（先校验外层 ZIP 与内层 ONNX SHA-256，再原子落盘）"""
+    if not isinstance(model_key, str) or model_key not in JP_UI_MODEL_META:
+        raise ValueError(f'未知的日服 UI 模型: {model_key!r}')
+
+    meta = JP_UI_MODEL_META[model_key]
+    filename, expected_onnx_sha256 = JP_UI_MODELS.get(
+        model_key, (meta['filename'], meta['sha256'])
+    )
+    if not filename or '/' in filename or '\\' in filename or '..' in filename:
+        raise ValueError(f'非法的模型文件名: {filename!r}')
+
+    target_dir = dest_dir or get_ocr_models_dir()
+    os.makedirs(target_dir, exist_ok=True)
+    target_path = os.path.join(target_dir, filename)
+
+    # 若目标目录已有且通过 SHA-256 校验，直接复用
+    try:
+        st = os.stat(target_path)
+        if (st.st_size < JP_UI_MODEL_MAX_BYTES
+                and _model_digest(target_path, st.st_mtime_ns, st.st_size) == expected_onnx_sha256):
+            return target_path
+    except OSError:
+        pass
+
+    urls = get_jp_ui_model_urls(model_key)
+    if not urls:
+        raise RuntimeError(f'未配置模型下载地址: {model_key}')
+
+    suffix = f'.{os.getpid()}.{threading.get_ident()}'
+    zip_tmp = f'{target_path}.zip.tmp{suffix}'
+    onnx_tmp = f'{target_path}.onnx.tmp{suffix}'
+    asset_sha256 = meta.get('asset_sha256') or None
+
+    try:
+        _download_with_mirrors(
+            urls,
+            zip_tmp,
+            min_bytes=1 if asset_sha256 else 1024,
+            progress_cb=progress_cb,
+            cancel_event=cancel_event,
+            timeout=timeout,
+            max_bytes=JP_UI_MODEL_MAX_BYTES,
+            expected_sha256=asset_sha256,
+        )
+
+        # 解压前再次确保外层 ZIP 通过 SHA-256 校验（防止外部 mock 跳过）
+        if asset_sha256:
+            z_digest = hashlib.sha256()
+            with open(zip_tmp, 'rb') as zf_raw:
+                for block in iter(lambda: zf_raw.read(1024 * 1024), b''):
+                    z_digest.update(block)
+            if z_digest.hexdigest().lower() != asset_sha256.lower():
+                raise RuntimeError('模型压缩包 SHA-256 校验失败')
+
+        try:
+            with zipfile.ZipFile(zip_tmp, 'r') as archive:
+                try:
+                    info = archive.getinfo(filename)
+                except KeyError as exc:
+                    raise RuntimeError(f'压缩包缺少模型文件: {filename}') from exc
+                if info.is_dir():
+                    raise RuntimeError(f'压缩包目标不是有效文件: {filename}')
+                if info.file_size >= JP_UI_MODEL_MAX_BYTES:
+                    raise RuntimeError(f'模型文件体积超出安全限制: {info.file_size} bytes')
+
+                onnx_digest = hashlib.sha256()
+                extracted = 0
+                with archive.open(info, 'r') as src_stream, open(onnx_tmp, 'wb') as dst_stream:
+                    while True:
+                        if cancel_event is not None and cancel_event.is_set():
+                            raise RuntimeError('下载已取消')
+                        block = src_stream.read(1024 * 1024)
+                        if not block:
+                            break
+                        extracted += len(block)
+                        if extracted >= JP_UI_MODEL_MAX_BYTES:
+                            raise RuntimeError('模型解压体积超出安全限制')
+                        dst_stream.write(block)
+                        onnx_digest.update(block)
+        except zipfile.BadZipFile as exc:
+            raise RuntimeError('模型压缩包已损坏') from exc
+
+        if onnx_digest.hexdigest().lower() != expected_onnx_sha256.lower():
+            raise RuntimeError('模型文件 SHA-256 校验失败')
+
+        os.replace(onnx_tmp, target_path)
+        invalidate_ocr_model_cache()
+        # 在后台线程预热校验缓存，避免 UI 线程首次刷新耗时哈希
+        try:
+            st_final = os.stat(target_path)
+            _model_digest(target_path, st_final.st_mtime_ns, st_final.st_size)
+        except OSError:
+            pass
+        return target_path
+    finally:
+        for tmp_file in (zip_tmp, onnx_tmp):
+            if os.path.exists(tmp_file):
+                try:
+                    os.remove(tmp_file)
+                except OSError:
+                    pass
 
 
 def download_japan_rec_model(dest_dir=None, progress_cb=None, cancel_event=None, timeout=45, require_det=False):

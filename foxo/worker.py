@@ -138,6 +138,7 @@ try:
     from foxo.ocr_models import (
         is_directml_available,
         invalidate_ocr_model_cache,
+        get_jp_ui_model_path,
         get_japan_rec_model_paths,
         is_japan_rec_model_ready,
         get_fp16_sibling_path,
@@ -149,6 +150,9 @@ except ImportError:
         return False
 
     def invalidate_ocr_model_cache():
+        return None
+
+    def get_jp_ui_model_path():
         return None
 
     def get_japan_rec_model_paths():
@@ -515,6 +519,72 @@ def _check_text_retention_winrt(check_img, orig_texts, src_lang, dest_lang, orig
     return best_score
 
 
+def _is_short_ui_label(text):
+    """判定短 UI 按钮/菜单项：单字改写或位移不得当作 OCR 抖动复用旧译文"""
+    return len(text.strip()) <= 14 and not text.startswith(('・', '●', '※', '◆')) and '\n' not in text
+
+
+def _invalidate_visible_state():
+    """清理画面可见帧与去重状态（保留会话内的失败退避计数）"""
+    with _state.lock:
+        _state.prev_frame = None
+        _state.prev_ocr_results = None
+        _state.last_frame_hash = None
+        _state.last_texts_hash = None
+        _state.last_anchored_items = []
+        _state.last_texts = []
+        _state.stable_text_frames = 0
+        _state.empty_ocr_streak = 0
+
+
+def anchored_text_pixels_changed(img) -> bool:
+    """仅检查已锚定文本框局部像素变化，捕获小数字计数器或单字改动且不扫描全屏"""
+    with _state.lock:
+        prev = _state.prev_frame
+        anchored = list(_state.last_anchored_items)
+    if prev is None or img is None or not anchored or prev.shape != img.shape:
+        return False
+    h_img, w_img = img.shape[:2]
+    for item in anchored:
+        x1 = max(0, int(item['x1']) - 12)
+        x2 = min(w_img, int(item['x2']) + 13)
+        y1 = max(0, int(item['y1']) - 6)
+        y2 = min(h_img, int(item['y2']) + 7)
+        if x2 <= x1 or y2 <= y1:
+            continue
+        if not np.array_equal(prev[y1:y2, x1:x2], img[y1:y2, x1:x2]):
+            return True
+    return False
+
+
+def reconcile_overlay_labels(overlay) -> bool:
+    """仅在 GUI 线程且无 worker 运行时调用：检测覆盖层标签丢失或残留，不一致时重置去重状态"""
+    if overlay is None:
+        return False
+    with _state.lock:
+        anchored = list(_state.last_anchored_items)
+        has_prev = _state.prev_frame is not None
+    if not anchored and not has_prev:
+        return False
+    expected = sorted(i['translated'] for i in anchored if not i.get('suppressed'))
+    actual = sorted(label.text() for label in getattr(overlay, 'labels', ()) if label.isVisible())
+    stale = getattr(overlay, '_stale_labels', None)
+    if actual == expected and not stale:
+        return False
+    if not expected:
+        clear_fn = getattr(overlay, 'clear_labels', None)
+        if callable(clear_fn):
+            clear_fn()
+    _invalidate_visible_state()
+    return True
+
+
+def translation_retry_due() -> bool:
+    """判断是否有待自动重试的失败词条已到达退避截止时间"""
+    retry_at = _state.retry_at
+    return retry_at is not None and time.monotonic() >= retry_at
+
+
 def reset_dedup_state():
     """重置文本去重与增量帧状态（保留已加载的 OCR 引擎会话，避免无锁销毁 DirectML 会话）"""
     _state.reset_frame_state()
@@ -702,7 +772,9 @@ def _get_ocr():
         has_v4_default = _has_bundled_rapidocr_v4_models()
         use_jp = bool(config.get('ocr_rapid_jp_model', True)) or (not has_v4_default)
         use_fp16 = use_dml and bool(config.get('ocr_directml_fp16', True))
-        probe_key = (use_dml, use_jp, use_fp16, has_v4_default)
+        # 可选识别器可能随源语言、模型选择或校验结果改变。
+        ui_rec = get_jp_ui_model_path() if use_jp else None
+        probe_key = (use_dml, use_jp, use_fp16, has_v4_default, ui_rec)
         if _state.ocr_model is not None and _ocr_probe_key == probe_key:
             return _state.ocr_model
         jp_onnx, jp_dict = get_japan_rec_model_paths() if use_jp else (None, None)
@@ -710,7 +782,7 @@ def _get_ocr():
         effective_rec_onnx = get_fp16_sibling_path(jp_onnx) if (use_fp16 and jp_onnx) else jp_onnx
         det_fp16_onnx = None if v5_det_onnx else (get_det_fp16_model_path() if use_fp16 else None)
         effective_det_onnx = v5_det_onnx or det_fp16_onnx
-        sig = (use_dml, effective_rec_onnx, jp_dict, effective_det_onnx)
+        sig = (use_dml, effective_rec_onnx, jp_dict, effective_det_onnx, ui_rec)
 
         if _state.ocr_model is None or _state.ocr_model_sig != sig:
             from rapidocr_onnxruntime import RapidOCR
@@ -725,7 +797,16 @@ def _get_ocr():
                 if jp_dict:
                     rapid_kwargs['rec_keys_path'] = jp_dict
             try:
-                _state.ocr_model = RapidOCR(**rapid_kwargs)
+                if ui_rec:
+                    try:
+                        ui_kwargs = dict(rapid_kwargs, rec_model_path=ui_rec)
+                        ui_kwargs.pop('rec_keys_path', None)
+                        _state.ocr_model = RapidOCR(**ui_kwargs)
+                    except Exception as error:
+                        print(f'[OCR] 日服 UI 模型加载失败，回退标准模型: {error}')
+                        _state.ocr_model = RapidOCR(**rapid_kwargs)
+                else:
+                    _state.ocr_model = RapidOCR(**rapid_kwargs)
             except Exception as e:
                 fp16_active = bool(det_fp16_onnx or (effective_rec_onnx and effective_rec_onnx != jp_onnx))
                 if fp16_active:
@@ -804,7 +885,7 @@ def _should_use_winrt(src_lang):
                 and config.get('use_directml', True)
                 and config.get('ocr_rapid_jp_model', True)
                 and is_directml_available()
-                and is_japan_rec_model_ready()):
+                and (is_japan_rec_model_ready() or get_jp_ui_model_path())):
             return False
     if not _HAS_WINRT_OCR or _winrt_ocr is None:
         return False
@@ -1662,6 +1743,22 @@ class TranslationWorker(QThread):
 
             start_frame_hash = frame_hash(img)
 
+            with _state.lock:
+                if not self._can_commit_state(state_epoch):
+                    return
+                if self.force_refresh:
+                    _state.clear_retry_state()
+                elif translation_retry_due():
+                    # 退避到期：仅对当前实时画面重新执行识别与失败词条重试
+                    _state.prev_frame = None
+                    _state.last_texts_hash = None
+                    _state.retry_at = None
+                elif (_state.retry_at is not None
+                      and _state.prev_frame is not None
+                      and _state.prev_frame.shape == img.shape
+                      and np.array_equal(_state.prev_frame, img)):
+                    return
+
             # === 1.5 真局部脏矩形检测（同时支持 fullscreen 与 window 游戏窗口模式！）===
             prev_frame = None if self.force_refresh else _state.prev_frame
             prev_ocr_results = None if self.force_refresh else _state.prev_ocr_results
@@ -1679,10 +1776,14 @@ class TranslationWorker(QThread):
                 block_size = config.get('dirty_block_size', 32)
                 threshold = config.get('dirty_threshold', 8)
                 dirty_rects = compute_dirty_rects(prev_frame, img, block_size, threshold)
-                if not dirty_rects and not _has_anchored_stroke_change(
-                        prev_frame, img, _state.last_anchored_items):
-                    self.finished_status.emit('画面无变化，保持当前译文')
-                    return
+                if not dirty_rects:
+                    if (anchored_text_pixels_changed(img)
+                            or _has_anchored_stroke_change(prev_frame, img, _state.last_anchored_items)):
+                        # 小数字/单字变化不足以触发整块 MAD 时退回整帧 OCR
+                        can_incremental = False
+                    else:
+                        self.finished_status.emit('画面无变化，保持当前译文')
+                        return
 
             if self._abort:
                 return
@@ -1868,6 +1969,7 @@ class TranslationWorker(QThread):
                 if not self._can_commit_state(state_epoch):
                     return
                 _state.empty_ocr_streak = 0
+                _state.retry_at = None
                 prev_frame_hash = _state.last_frame_hash
                 _state.last_frame_hash = start_frame_hash
 
@@ -1978,6 +2080,26 @@ class TranslationWorker(QThread):
                 all_matched, anchored_matched_map = _match_prev_anchored_items(
                     to_translate, _state.last_anchored_items
                 )
+                # 静态界面上的短 UI 按钮/菜单单字改写或明显位移不得当作 OCR 抖动复用旧译文；
+                # 动态视频/3D 场景整帧大幅变化时仍保留单字抖动容错，但位移超过 6px 仍拒绝锁定旧框
+                is_static_bg = True
+                if prev_frame is not None and prev_frame.shape == img.shape:
+                    sample_mad = float(np.abs(
+                        img[::8, ::8, :3].astype(np.int16)
+                        - prev_frame[::8, ::8, :3].astype(np.int16)
+                    ).mean())
+                    is_static_bg = sample_mad < 12.0
+                for idx, old in list(anchored_matched_map.items()):
+                    box, text = to_translate[idx]
+                    if not (_is_short_ui_label(text) or _is_short_ui_label(old['text'])):
+                        continue
+                    bounds = _box_rect(box)[:4]
+                    moved = any(
+                        abs(v - old[k]) > 6 for v, k in zip(bounds, ('x1', 'y1', 'x2', 'y2'))
+                    )
+                    if moved or (is_static_bg and text != old['text']):
+                        del anchored_matched_map[idx]
+                        all_matched = False
                 if (not all_matched
                         and len(_state.last_anchored_items) >= 2
                         and prev_frame is not None
@@ -2209,18 +2331,21 @@ class TranslationWorker(QThread):
                 self.batch_done.emit()
                 return
 
-            # 在发起网络翻译前，无条件清除非原地延续（如切页/换句）的旧页过期标签，避免滞留新画面
+            # 在发起网络翻译前，无条件清除非原地延续（如切页/换句/计数器变化）的旧页过期标签，避免滞留新画面
             pending_boxes = _select_keep_pending_boxes(
                 to_translate, missed_indices, _state.last_anchored_items,
-                offset_x=offset_x, offset_y=offset_y,
+                offset_x=offset_x, offset_y=offset_y, verify_digits=True,
             )
             self.prune_stale.emit(pending_boxes)
 
-            # 去重未命中文本，同一帧重复词条只发一次 API
+            # 去重未命中文本，同一帧重复词条只发一次 API；退避窗口内的失败词条暂不重复请求
             unique_missed_texts = []
             text_to_indices = {}
+            now_mono = time.monotonic()
             for idx in missed_indices:
                 t = texts_only[idx]
+                if not self.force_refresh and _state.is_text_in_backoff(t, now_mono):
+                    continue
                 if t not in text_to_indices:
                     text_to_indices[t] = []
                     unique_missed_texts.append(t)
@@ -2230,7 +2355,12 @@ class TranslationWorker(QThread):
             cache_writes_trans = []
             self.finished_status.emit(f'翻译中 ({len(unique_missed_texts)}/{total} 段新文本)...')
 
-            if self.provider == 'ai':
+            watch_boxes = [{'box': box} for box, _ in to_translate]
+            partial_err_msg = ''
+
+            if not unique_missed_texts:
+                pass  # 仍在退避期，仅保留已完成标签并更新退避调度
+            elif self.provider == 'ai':
                 ai_cfg = config.get('ai', {})
                 api_key = (ai_cfg.get('api_key', '') or '').strip()
                 base_url = (ai_cfg.get('base_url', '') or '').strip()
@@ -2421,7 +2551,8 @@ class TranslationWorker(QThread):
                             cur_h = frame_hash(check_img)
                             dist = frame_hash_distance(cur_h, start_frame_hash)
                             local_dist = frame_hash_local_distance(cur_h, start_frame_hash)
-                            if dist >= watch_thresh or (can_winrt_retain and local_dist >= local_watch_thresh):
+                            if ((dist >= watch_thresh or (can_winrt_retain and local_dist >= local_watch_thresh))
+                                    and _has_anchored_stroke_change(img, check_img, watch_boxes)):
                                 if can_winrt_retain:
                                     min_retention = 0.45 if len(texts_only) <= 3 else 0.55
                                     retention_hash_candidate = cur_h
@@ -2533,25 +2664,7 @@ class TranslationWorker(QThread):
                     for rem_fut in list(pending.keys()):
                         rem_fut.cancel()
 
-                if not any_succeeded:
-                    with _state.lock:
-                        if self._can_commit_state(state_epoch):
-                            _state.last_texts_hash = None
-                            _state.prev_frame = None
-                            _state.last_anchored_items = []
-                            _state.stable_text_frames = 0
-                    self.finished_error.emit(first_err or 'AI 翻译超时或未返回有效译文')
-                    batch_started = False
-                    self.batch_done.emit()
-                    return
-
-                partial_failed = (
-                    watch_status in ('timeout', 'fatal_error')
-                    or bool(first_err)
-                    or missing_chunk_items
-                    or len(emitted_orig_indices) < len(unique_missed_texts)
-                )
-                if partial_failed:
+                if fatal_abort:
                     if cache_writes_text and config.get('enable_cache', True) and _HAS_CACHE:
                         _cache_put_batch(cache_writes_text, cache_writes_trans,
                                          self.src_lang, self.dest_lang, cache_tier)
@@ -2563,10 +2676,26 @@ class TranslationWorker(QThread):
                         if self._can_commit_state(state_epoch):
                             _state.last_texts_hash = None
                             _state.prev_frame = None
-                    self.finished_error.emit(first_err or '部分 AI 翻译超时或未返回，稍后自动重试')
+                    self.finished_error.emit(first_err or 'AI 接口认证或配置错误')
                     batch_started = False
                     self.batch_done.emit()
                     return
+
+                partial_failed = (
+                    watch_status == 'timeout'
+                    or bool(first_err)
+                    or missing_chunk_items
+                    or len(emitted_orig_indices) < len(unique_missed_texts)
+                )
+                if partial_failed:
+                    if first_err:
+                        partial_err_msg = first_err
+                    elif watch_status == 'timeout':
+                        partial_err_msg = (
+                            'AI 翻译超时或未返回有效译文'
+                            if not any_succeeded
+                            else '部分 AI 翻译超时或未返回，稍后自动重试'
+                        )
             else:
                 non_ai_chunks = []
                 cur_chunk = []
@@ -2662,7 +2791,8 @@ class TranslationWorker(QThread):
                             cur_h = frame_hash(check_img)
                             dist = frame_hash_distance(cur_h, start_frame_hash)
                             local_dist = frame_hash_local_distance(cur_h, start_frame_hash)
-                            if dist >= watch_thresh or (can_winrt_retain and local_dist >= local_watch_thresh):
+                            if ((dist >= watch_thresh or (can_winrt_retain and local_dist >= local_watch_thresh))
+                                    and _has_anchored_stroke_change(img, check_img, watch_boxes)):
                                 if can_winrt_retain:
                                     min_retention = 0.45 if len(texts_only) <= 3 else 0.55
                                     if _check_text_retention_winrt(
@@ -2734,34 +2864,15 @@ class TranslationWorker(QThread):
                         self.recheck_needed.emit()
                     return
 
-                if not non_ai_any_succeeded and (watch_status == 'timeout' or non_ai_had_error):
-                    with _state.lock:
-                        if self._can_commit_state(state_epoch):
-                            _state.last_texts_hash = None
-                            _state.prev_frame = None
-                            _state.last_anchored_items = []
-                            _state.stable_text_frames = 0
-                    self.finished_error.emit(non_ai_first_err or '翻译超时或未返回有效译文')
-                    batch_started = False
-                    self.batch_done.emit()
-                    return
-
                 if watch_status == 'timeout' or non_ai_had_error:
-                    if cache_writes_text and config.get('enable_cache', True) and _HAS_CACHE:
-                        _cache_put_batch(cache_writes_text, cache_writes_trans,
-                                         self.src_lang, self.dest_lang, cache_tier)
-                    self._commit_anchored_items(
-                        to_translate, resolved, styles, carried_miss_counts=carried_miss_counts,
-                        expected_epoch=state_epoch,
-                    )
-                    with _state.lock:
-                        if self._can_commit_state(state_epoch):
-                            _state.last_texts_hash = None
-                            _state.prev_frame = None
-                    self.finished_error.emit(non_ai_first_err or '部分翻译超时或失败，稍后自动重试')
-                    batch_started = False
-                    self.batch_done.emit()
-                    return
+                    if non_ai_first_err:
+                        partial_err_msg = non_ai_first_err
+                    elif watch_status == 'timeout':
+                        partial_err_msg = (
+                            '翻译超时或未返回有效译文'
+                            if not non_ai_any_succeeded
+                            else '部分翻译超时或失败，稍后自动重试'
+                        )
 
             # 5.4 批量写入 SQLite 缓存并写入跨帧锚定状态
             if config.get('enable_cache', True) and _HAS_CACHE and cache_writes_text:
@@ -2775,8 +2886,21 @@ class TranslationWorker(QThread):
                 to_translate, resolved, styles, carried_miss_counts=carried_miss_counts,
                 expected_epoch=state_epoch,
             )
-            elapsed = time.time() - start_time
-            self.finished_status.emit(f'完成 ({elapsed:.2f}s)')
+            if not self._can_commit_state(state_epoch):
+                return
+            failed = {text for text, value in zip(texts_only, resolved) if value is None}
+            _state.record_translation_failures(unique_missed_texts, failed, time.monotonic())
+            if failed:
+                with _state.lock:
+                    if self._can_commit_state(state_epoch):
+                        _state.last_texts_hash = None
+                if partial_err_msg:
+                    self.finished_error.emit(partial_err_msg)
+                else:
+                    self.finished_status.emit(f'部分文字待翻译 ({len(failed)})')
+            else:
+                elapsed = time.time() - start_time
+                self.finished_status.emit(f'完成 ({elapsed:.2f}s)')
             batch_started = False
             self.batch_done.emit()
 

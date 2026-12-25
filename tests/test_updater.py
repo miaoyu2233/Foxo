@@ -600,17 +600,22 @@ class TestAboutTabAndI18n(unittest.TestCase):
                  patch('foxo.ui.settings_window.save_config'):
                 win = SettingsWindow()
                 win.setAttribute(Qt.WA_DontShowOnScreen, True)
-                # 未配置仓库时自动检查更新直接跳过，不触发网络或线程
+                # 软件更新依赖仓库配置，在线词库检查独立触发。两者均不启动真实网络线程。
+                config['auto_check_update'] = True
                 with patch('foxo.ui.settings_window.get_github_repo', return_value=''), \
-                     patch.object(win.settings_panel, 'start_update_check') as mock_chk:
+                     patch.object(win.settings_panel, 'start_update_check') as mock_chk, \
+                     patch.object(win.settings_panel, 'start_pack_catalog_check') as mock_catalog:
                     win._maybe_auto_check_update()
                 mock_chk.assert_not_called()
+                mock_catalog.assert_called_once_with(manual=False)
 
                 # 配置仓库后自动检查更新触发静默检查
                 with patch('foxo.ui.settings_window.get_github_repo', return_value='demo/Foxo'), \
-                     patch.object(win.settings_panel, 'start_update_check') as mock_chk:
+                     patch.object(win.settings_panel, 'start_update_check') as mock_chk, \
+                     patch.object(win.settings_panel, 'start_pack_catalog_check') as mock_catalog:
                     win._maybe_auto_check_update()
                 mock_chk.assert_called_once_with(manual=False)
+                mock_catalog.assert_called_once_with(manual=False)
 
                 # 应用更新启动脚本并退出
                 with patch('foxo.ui.settings_window.launch_update_script') as mock_launch, \

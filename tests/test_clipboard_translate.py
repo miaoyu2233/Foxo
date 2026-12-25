@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 import numpy as np
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QMimeData, Qt
 from PySide6.QtWidgets import QApplication
 
 from foxo import clipboard_translate as clip_mod
@@ -280,7 +280,8 @@ class TestClipboardTranslationUI(unittest.TestCase):
         config['hotkeys'] = dict(self._orig_hk)
 
     def _create_window(self):
-        with patch.object(SettingsWindow, '_preload_ocr', lambda self: None), \
+        # 测试不运行 Qt 主循环，直接阻止预热定时器持有窗口回调直到解释器退出。
+        with patch('foxo.ui.settings_window.QTimer.singleShot', lambda *_: None), \
              patch.object(SettingsWindow, '_maybe_auto_check_update', lambda self: None), \
              patch.object(SettingsWindow, '_init_global_hotkeys', lambda self: None):
             win = SettingsWindow()
@@ -288,12 +289,14 @@ class TestClipboardTranslationUI(unittest.TestCase):
             return win
 
     def test_clipboard_ui_writeback_no_preview_race_guard_and_close_clears_echo(self):
-        with patch('foxo.ui.settings_window.QSystemTrayIcon.show'), \
+        # 仅替换系统剪贴板，保留 Qt 文本读写和真实的窗口回调。
+        cb = QMimeData()
+        with patch.object(QApplication, 'clipboard', return_value=cb), \
+             patch('foxo.ui.settings_window.QSystemTrayIcon.show'), \
              patch('foxo.ui.settings_window.translate_pool.shutdown'), \
              patch('foxo.ui.settings_window.save_config'):
             win = self._create_window()
             try:
-                cb = QApplication.clipboard()
                 cb.setText('等下一起打本')
 
                 # 1. 正常完成写回，且 Toast 状态文案不含译文预览

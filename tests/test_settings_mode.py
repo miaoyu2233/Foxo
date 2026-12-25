@@ -25,6 +25,7 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
         self._orig_ai = dict(config.get('ai') or {})
         self._orig_recording = bool(config.get('allow_screen_recording', False))
         self._orig_log_max_files = int(config.get('log_max_files', 10))
+        self._orig_jp_ui_model = config.get('ocr_jp_ui_model', 'default')
 
     def tearDown(self):
         config['settings_mode'] = self._orig_settings_mode
@@ -32,6 +33,7 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
         config['ai'] = self._orig_ai
         config['allow_screen_recording'] = self._orig_recording
         config['log_max_files'] = self._orig_log_max_files
+        config['ocr_jp_ui_model'] = self._orig_jp_ui_model
 
     def test_default_settings_mode_and_load_config_validation(self):
         self.assertEqual(DEFAULT_CONFIG['settings_mode'], 'simple')
@@ -191,6 +193,22 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
             '将删除所有历史运行日志文件，仅保留当前会话的空白日志。是否继续？',
             '配置 AI 兼容接口与快捷预设',
             '正在请求翻译接口...',
+            '编辑词库',
+            'RapidOCR 日文识别',
+            '默认模型（推荐）',
+            '内置 PP-OCRv5 Mobile（FP16）：实时速度最快、显存占用最低，PaddleOCR 官方基线行准确率 81.29%，适合绝大多数游戏',
+            'PaddleOCR 官方基线：较 PP-OCRv5 server 提升 +5.1 个百分点（复杂多场景较默认 Mobile 约 +10 个百分点/+12% 相对），叠加 4,932 条日服菜单微调；FP32 推理较默认 Mobile FP16 GPU 约慢 15%-35%（CPU 约慢 30%-50%），需下载约 67.4 MB',
+            'PaddleOCR 官方基线：86.38% 对比默认 81.29%（+5.1 个百分点/+6.3% 相对），叠加 4,932 条日服菜单微调；官方耗时较默认 Mobile 慢约 32%-38%（DirectML FP32 对比默认 FP16 约慢 40%-60%），需下载约 76.2 MB',
+            '推荐默认 PP-OCRv5 Mobile（速度最快）。PaddleOCR 官方基线参考（日服 UI 版额外经 4,932 条日文菜单微调）：PP-OCRv6 medium 准确率约 +10 个百分点（+12% 相对），DirectML GPU 约慢 15%-35%；PP-OCRv5 server 准确率 +5.1 个百分点（+6.3% 相对），DirectML GPU 约慢 40%-60%。缺失或校验失败自动回退默认模型。',
+            '模型已校验就绪',
+            '{name} 日服 UI 模型：已就绪（SHA-256 已校验）',
+            '{name} 已校验（仅日语且开启日文增强时生效）',
+            '{name} 日服 UI 模型：未下载（当前回退默认模型）',
+            '下载 {name} (~{mb:.0f}MB)',
+            '正在下载 {name} 日服 UI 模型（完成后校验 SHA-256）...',
+            '正在下载 {name} 模型... {pct}%',
+            '正在下载 {name} 模型... {mb:.1f}MB',
+            '模型下载失败：{err}',
         ]
         try:
             with patch('foxo.config.save_config'):
@@ -480,6 +498,181 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
                     panel.close()
         finally:
             i18n.set_language(orig_lang)
+
+    def test_jp_ui_model_selector_and_async_download_ui(self):
+        """性能页日服 UI 识别模型选择器应标注默认推荐、展示准确率/速度对比，并支持后台线程一键下载"""
+        import threading
+        from PySide6.QtWidgets import QLabel
+
+        orig_lang = get_language()
+        config['settings_mode'] = 'simple'
+        config['ocr_jp_ui_model'] = 'default'
+        panel = None
+        try:
+            with patch('foxo.ui.settings_window.save_config'), \
+                 patch('foxo.ui.settings_window.reset_ocr_engine'), \
+                 patch('foxo.ui.settings_window.reset_dedup_state'):
+                set_language('zh-CN')
+                panel = SettingsPanel(logo_icon=QIcon())
+                panel._switch_tab('perf')
+                self.app.processEvents()
+
+                combo = panel._jp_ui_model_combo
+                self.assertIsNotNone(combo)
+                self.assertEqual(combo.count(), 3)
+                self.assertEqual(combo.itemData(0), 'default')
+                self.assertIn('推荐', combo.itemText(0))
+                self.assertEqual(combo.itemData(1), 'ja_ui')
+                self.assertEqual(combo.itemData(2), 'ja_server')
+                self.assertIn('15%-35%', combo.itemData(1, Qt.ToolTipRole))
+                self.assertIn('40%-60%', combo.itemData(2, Qt.ToolTipRole))
+
+                perf_texts = ' '.join(lbl.text() for lbl in panel._content_frame.findChildren(QLabel))
+                self.assertIn('PP-OCRv6 medium', perf_texts)
+                self.assertIn('PP-OCRv5 server', perf_texts)
+                self.assertIn('+12%', perf_texts)
+                self.assertIn('+6.3%', perf_texts)
+
+                # 切换至 ja_ui 且本地未下载时展示一键下载按钮
+                with patch('foxo.ui.settings_window.is_jp_ui_model_downloaded', return_value=False):
+                    combo.setCurrentIndex(1)
+                    self.app.processEvents()
+                    self.assertEqual(config['ocr_jp_ui_model'], 'ja_ui')
+                    self.assertTrue(panel._ocr_model_btn.isEnabled())
+                    self.assertIn('PP-OCRv6', panel._ocr_model_btn.text())
+
+                # 点击下载在后台线程调用 download_jp_ui_model，绝不阻塞主线程
+                main_tid = threading.get_ident()
+                call_info = {}
+
+                def _fake_download(model_key, progress_cb=None, cancel_event=None):
+                    call_info['model_key'] = model_key
+                    call_info['thread_id'] = threading.get_ident()
+                    if progress_cb:
+                        progress_cb(33_700_000, 67_400_000)
+                    return 'models/ocr/PP-OCRv6_medium_rec_ja_ui.onnx'
+
+                with patch('foxo.ui.settings_window.download_jp_ui_model', side_effect=_fake_download), \
+                     patch('foxo.ui.settings_window.is_jp_ui_model_downloaded', return_value=True), \
+                     patch('foxo.ui.settings_window.get_jp_ui_model_path', return_value='models/ocr/PP-OCRv6_medium_rec_ja_ui.onnx'):
+                    panel._on_download_jp_model_clicked()
+                    worker = panel._ocr_model_download_thread
+                    self.assertIsNotNone(worker)
+                    self.assertTrue(worker.wait(5000))
+                    self.app.processEvents()
+
+                self.assertEqual(call_info.get('model_key'), 'ja_ui')
+                self.assertNotEqual(call_info.get('thread_id'), main_tid)
+                self.assertFalse(panel._ocr_model_btn.isEnabled())
+                self.assertEqual(panel._ocr_model_btn.text(), tr('模型已校验就绪'))
+                self.assertIn('SHA-256', panel._ocr_model_status_label.text())
+
+                # 回归测试：finished_ok 在 worker.isRunning() 仍为 True 时先抵达，UI 仍须立刻转为已就绪而非卡在下载中
+                from PySide6.QtCore import QThread, Signal
+
+                hold_exit = threading.Event()
+                emitted_ok = threading.Event()
+
+                class _SlowExitDownloadThread(QThread):
+                    progress = Signal(int, int)
+                    finished_ok = Signal(str)
+                    failed = Signal(str)
+
+                    def __init__(self, model_key='default', parent=None):
+                        super().__init__(parent)
+                        self.model_key = model_key
+
+                    def cancel(self):
+                        hold_exit.set()
+
+                    def run(self):
+                        self.finished_ok.emit('models/ocr/PP-OCRv5_server_rec_ja_ui.onnx')
+                        emitted_ok.set()
+                        hold_exit.wait(3.0)
+
+                config['ocr_jp_ui_model'] = 'ja_server'
+                with patch('foxo.ui.settings_window._OcrModelDownloadThread', _SlowExitDownloadThread), \
+                     patch('foxo.ui.settings_window.is_jp_ui_model_downloaded', return_value=True), \
+                     patch('foxo.ui.settings_window.get_jp_ui_model_path', return_value='models/ocr/PP-OCRv5_server_rec_ja_ui.onnx'):
+                    panel._on_download_jp_model_clicked()
+                    slow_worker = panel._ocr_model_download_thread
+                    self.assertIsNotNone(slow_worker)
+                    self.assertTrue(emitted_ok.wait(3.0))
+                    # 线程仍在运行期间处理事件循环，验证 _on_ok 已立即刷新为就绪态
+                    for _ in range(10):
+                        self.app.processEvents()
+                        if panel._ocr_model_btn.text() == tr('模型已校验就绪'):
+                            break
+                    self.assertTrue(slow_worker.isRunning())
+                    self.assertEqual(panel._ocr_model_btn.text(), tr('模型已校验就绪'))
+                    self.assertIn('SHA-256', panel._ocr_model_status_label.text())
+                    hold_exit.set()
+                    self.assertTrue(slow_worker.wait(5000))
+                    self.app.processEvents()
+                    self.assertEqual(panel._ocr_model_btn.text(), tr('模型已校验就绪'))
+                    self.assertNotIn(slow_worker, panel._retiring_threads)
+        finally:
+            with patch('foxo.config.save_config'):
+                set_language(orig_lang)
+            if panel is not None:
+                panel.close()
+
+    def test_precheck_and_dispatch_wire_pr3_reliability_helpers(self):
+        """预检与轮询派发应接入锚定文本像素变化检测、覆盖层修复与退避重试钩子"""
+        import numpy as np
+
+        orig_confirm = config.get('frame_confirm_frames', 2)
+        win = None
+        try:
+            with patch('foxo.ui.settings_window.GlobalHotkeyManager.register_defaults'), \
+                 patch('foxo.ui.settings_window.SettingsWindow._preload_ocr'), \
+                 patch('foxo.ui.settings_window.QSystemTrayIcon.show'), \
+                 patch('foxo.ui.settings_window.translate_pool.shutdown'), \
+                 patch('foxo.ui.settings_window.save_config'):
+                win = SettingsWindow()
+                win.setAttribute(Qt.WA_DontShowOnScreen, True)
+                win.mode = 'fullscreen'
+                win.running = True
+                win._pending_change_frames = 0
+                fake_img = np.zeros((40, 40, 3), dtype=np.uint8)
+                fake_hash = np.zeros((64, 64), dtype=np.uint8)
+                win._last_frame_hash = fake_hash.copy()
+
+                # 全屏帧差未超阈值但锚定文本框像素变化时，不应跳过派发
+                with patch('foxo.ui.settings_window.anchored_text_pixels_changed', return_value=True) as mock_changed, \
+                     patch.object(win, 'dispatch_worker') as mock_dispatch:
+                    config['frame_confirm_frames'] = 1
+                    win._apply_precheck_result('ok', fake_img, fake_hash.copy(), None)
+                mock_changed.assert_called_once()
+                mock_dispatch.assert_called_once()
+
+                # reconcile_overlay_labels 返回 True 时应重置帧哈希以触发重译
+                win._last_frame_hash = fake_hash.copy()
+                win._pending_change_frames = 2
+                with patch('foxo.ui.settings_window.reconcile_overlay_labels', return_value=True) as mock_rec, \
+                     patch('foxo.ui.settings_window.translation_retry_due', return_value=False), \
+                     patch.object(win, '_capture_precheck_frame', return_value=('error', None, None)):
+                    win.check_and_dispatch(async_capture=False)
+                mock_rec.assert_called_once_with(win.overlay)
+                self.assertIsNone(win._last_frame_hash)
+                self.assertEqual(win._pending_change_frames, 0)
+
+                # translation_retry_due 返回 True 时同样应重置帧哈希以触发重试
+                win._last_frame_hash = fake_hash.copy()
+                win._pending_change_frames = 1
+                with patch('foxo.ui.settings_window.reconcile_overlay_labels', return_value=False), \
+                     patch('foxo.ui.settings_window.translation_retry_due', return_value=True) as mock_retry, \
+                     patch.object(win, '_capture_precheck_frame', return_value=('error', None, None)):
+                    win.check_and_dispatch(async_capture=False)
+                mock_retry.assert_called_once()
+                self.assertIsNone(win._last_frame_hash)
+                self.assertEqual(win._pending_change_frames, 0)
+        finally:
+            config['frame_confirm_frames'] = orig_confirm
+            if win is not None:
+                win.overlay.close()
+                win.close()
+                self.app.processEvents()
 
 
 if __name__ == '__main__':

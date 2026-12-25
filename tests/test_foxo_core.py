@@ -1419,7 +1419,9 @@ class TestDirtyRectExpansionAndAdaptiveOverlay(unittest.TestCase):
             f2 = f1.copy()
             f2[220:250, 200:360] = 40  # 仅局部区域变化
 
-            with patch.object(worker_mod, '_HAS_DXGI', False), \
+            # 让模拟翻译通过配置检查，避免空配置提前清掉上一帧。
+            with patch.dict(config, ai={'model': 'test', 'base_url': 'http://127.0.0.1'}), \
+                 patch.object(worker_mod, '_HAS_DXGI', False), \
                  patch.object(worker_mod, '_should_use_winrt', return_value=True), \
                  patch.object(worker_mod, '_run_ocr_on_image', side_effect=_fake_ocr), \
                  patch('foxo.translation.translate_ai_chunk', return_value=({0: '沿着森林中的道路继续前进。'}, '')):

@@ -145,10 +145,15 @@ try:
         is_japan_rec_model_ready,
         download_japan_rec_model,
         get_active_ocr_model_version,
+        get_jp_ui_model_path,
+        is_jp_ui_model_downloaded,
+        download_jp_ui_model,
+        JP_UI_MODEL_META,
     )
     _DIRECTML_AVAILABLE = is_directml_available()
 except ImportError:
     _DIRECTML_AVAILABLE = False
+    JP_UI_MODEL_META = {}
 
     def is_japan_rec_model_ready():
         return False
@@ -158,6 +163,15 @@ except ImportError:
 
     def get_active_ocr_model_version():
         return ''
+
+    def get_jp_ui_model_path():
+        return None
+
+    def is_jp_ui_model_downloaded(*_a, **_kw):
+        return False
+
+    def download_jp_ui_model(*_a, **_kw):
+        raise RuntimeError('ocr_models module missing')
 
 
 # ============================================================
@@ -300,7 +314,15 @@ def _show_input_dialog(parent, title, label, items=None, default=0, editable=Fal
     return dlg.textValue(), result == QDialog.Accepted
 
 
-from foxo.worker import TranslationWorker, reset_dedup_state, reset_ocr_engine, get_stable_text_frames
+from foxo.worker import (
+    TranslationWorker,
+    reset_dedup_state,
+    reset_ocr_engine,
+    get_stable_text_frames,
+    anchored_text_pixels_changed,
+    reconcile_overlay_labels,
+    translation_retry_due,
+)
 from foxo.ui.overlay import TranslationOverlay
 from foxo.ui.region_selector import RegionSelector
 from foxo.ui.game_dict_dialog import GameDictDialog
@@ -1379,13 +1401,14 @@ class _UpdateDownloadThread(QThread):
 
 
 class _OcrModelDownloadThread(QThread):
-    """后台线程流式下载 PP-OCRv5 日文增强识别模型，避免阻塞 Qt 主线程"""
+    """后台线程流式下载默认 PP-OCRv5 或可选日服 UI 识别模型，避免阻塞 Qt 主线程"""
     progress = Signal(int, int)
     finished_ok = Signal(str)
     failed = Signal(str)
 
-    def __init__(self, parent=None):
+    def __init__(self, model_key: str = 'default', parent=None):
         super().__init__(parent)
+        self.model_key = str(model_key or 'default')
         self._cancel_event = threading.Event()
 
     def cancel(self):
@@ -1393,10 +1416,17 @@ class _OcrModelDownloadThread(QThread):
 
     def run(self):
         try:
-            onnx_path, _ = download_japan_rec_model(
-                progress_cb=lambda done, total: self.progress.emit(int(done), int(total)),
-                cancel_event=self._cancel_event,
-            )
+            if self.model_key in ('ja_ui', 'ja_server'):
+                onnx_path = download_jp_ui_model(
+                    self.model_key,
+                    progress_cb=lambda done, total: self.progress.emit(int(done), int(total)),
+                    cancel_event=self._cancel_event,
+                )
+            else:
+                onnx_path, _ = download_japan_rec_model(
+                    progress_cb=lambda done, total: self.progress.emit(int(done), int(total)),
+                    cancel_event=self._cancel_event,
+                )
             self.finished_ok.emit(str(onnx_path))
         except Exception as e:
             self.failed.emit(str(e))
@@ -3037,6 +3067,12 @@ class SettingsPanel(QFrame):
         refresh_btn.clicked.connect(self._on_refresh_packs_clicked)
         inst_toolbar.addWidget(refresh_btn)
 
+        # 仅在嵌入式窄视口下工具栏放不下完整按钮文案时改用紧凑标签
+        buttons = (self._pack_check_updates_btn, self._pack_edit_btn, refresh_btn)
+        if sum(btn.sizeHint().width() for btn in buttons) + 2 * inst_toolbar.spacing() > 610:
+            self._pack_edit_btn.setToolTip(self._pack_edit_btn.text())
+            self._pack_edit_btn.setText(tr('编辑词库'))
+
         inst_lay.addLayout(inst_toolbar)
 
         upd_banner = QFrame()
@@ -3859,6 +3895,7 @@ class SettingsPanel(QFrame):
             if remote.reference is not None:
                 ref_badge = QLabel(tr('含官方中文参考库'))
                 ref_badge.setFont(ui_font(8.0, QFont.Medium))
+                ref_badge.setWordWrap(True)
                 ref_badge.setStyleSheet(tqss(
                     'color: #C46A00; background: #FAEBDD; border: 1px solid #F0C999; '
                     'border-radius: 6px; padding: 1px 6px;'
@@ -4734,7 +4771,7 @@ class SettingsPanel(QFrame):
                     rl.addWidget(btn)
             else:
                 card_lay = QVBoxLayout(row_card)
-                card_lay.setContentsMargins(14, 10, 14, 10)
+                card_lay.setContentsMargins(10, 10, 10, 10)
                 card_lay.setSpacing(6)
 
                 title_row = QHBoxLayout()
@@ -4909,12 +4946,67 @@ class SettingsPanel(QFrame):
         target_layout.addWidget(bar)
         self._refresh_ocr_gpu_model_bar()
 
+    @staticmethod
+    def _jp_ui_model_short_name(model_key: str) -> str:
+        if model_key == 'ja_ui':
+            return 'PP-OCRv6 medium'
+        if model_key == 'ja_server':
+            return 'PP-OCRv5 server'
+        return 'PP-OCRv5'
+
+    @staticmethod
+    def _jp_ui_model_btn_name(model_key: str) -> str:
+        if model_key == 'ja_ui':
+            return 'PP-OCRv6'
+        if model_key == 'ja_server':
+            return 'PP-OCRv5 Server'
+        return 'PP-OCRv5'
+
     def _refresh_ocr_gpu_model_bar(self):
         lbl = getattr(self, '_ocr_model_status_label', None)
         btn = getattr(self, '_ocr_model_btn', None)
         if lbl is None or btn is None:
             return
         dml_txt = tr('DirectML GPU 已就绪') if _DIRECTML_AVAILABLE else tr('DirectML 未启用（CPU 模式）')
+        sel_key = str(config.get('ocr_jp_ui_model', 'default') or 'default')
+        if sel_key not in ('default', 'ja_ui', 'ja_server'):
+            sel_key = 'default'
+        downloading = _is_thread_running(self._ocr_model_download_thread)
+
+        if sel_key in ('ja_ui', 'ja_server'):
+            short_name = self._jp_ui_model_short_name(sel_key)
+            btn_name = self._jp_ui_model_btn_name(sel_key)
+            meta = JP_UI_MODEL_META.get(sel_key) or {}
+            size_mb = float(meta.get('asset_size', 0) or 0) / 1_000_000.0
+            if size_mb <= 0:
+                size_mb = 67.4 if sel_key == 'ja_ui' else 76.2
+
+            if downloading:
+                btn.setText(tr('下载中...'))
+                btn.setEnabled(False)
+                btn.updateGeometry()
+                return
+
+            if is_jp_ui_model_downloaded(sel_key):
+                if get_jp_ui_model_path():
+                    status_msg = tr('{name} 日服 UI 模型：已就绪（SHA-256 已校验）', name=short_name)
+                else:
+                    status_msg = tr('{name} 已校验（仅日语且开启日文增强时生效）', name=short_name)
+                lbl.setText(f'{dml_txt}  ·  ' + status_msg)
+                lbl.setStyleSheet('color: #1F8E3D; background: transparent; border: none;')
+                btn.setText(tr('模型已校验就绪'))
+                btn.setEnabled(False)
+            else:
+                lbl.setText(
+                    f'{dml_txt}  ·  '
+                    + tr('{name} 日服 UI 模型：未下载（当前回退默认模型）', name=short_name)
+                )
+                lbl.setStyleSheet('color: #8A827C; background: transparent; border: none;')
+                btn.setText(tr('下载 {name} (~{mb:.0f}MB)', name=btn_name, mb=size_mb))
+                btn.setEnabled(True)
+            btn.updateGeometry()
+            return
+
         ready = is_japan_rec_model_ready()
         if ready:
             ver = get_active_ocr_model_version()
@@ -4926,52 +5018,79 @@ class SettingsPanel(QFrame):
         else:
             lbl.setText(f'{dml_txt}  ·  ' + tr('PP-OCRv5 日文增强模型：未下载'))
             lbl.setStyleSheet('color: #8A827C; background: transparent; border: none;')
-            downloading = _is_thread_running(self._ocr_model_download_thread)
             if downloading:
                 btn.setText(tr('下载中...'))
                 btn.setEnabled(False)
             else:
                 btn.setText(tr('下载 PP-OCRv5 模型 (~20MB)'))
                 btn.setEnabled(True)
+        btn.updateGeometry()
 
     def _on_download_jp_model_clicked(self):
         if _is_thread_running(self._ocr_model_download_thread):
             return
+        sel_key = str(config.get('ocr_jp_ui_model', 'default') or 'default')
+        if sel_key not in ('default', 'ja_ui', 'ja_server'):
+            sel_key = 'default'
+        is_jp_ui = sel_key in ('ja_ui', 'ja_server')
+        short_name = self._jp_ui_model_short_name(sel_key)
+
         btn = getattr(self, '_ocr_model_btn', None)
         lbl = getattr(self, '_ocr_model_status_label', None)
         if btn is not None:
             btn.setEnabled(False)
             btn.setText(tr('下载中...'))
         if lbl is not None:
-            lbl.setText(tr('正在下载 PP-OCRv5 日文增强识别模型...'))
+            if is_jp_ui:
+                lbl.setText(tr('正在下载 {name} 日服 UI 模型（完成后校验 SHA-256）...', name=short_name))
+            else:
+                lbl.setText(tr('正在下载 PP-OCRv5 日文增强识别模型...'))
             lbl.setStyleSheet('color: #C46A00; background: transparent; border: none;')
 
-        worker = _OcrModelDownloadThread(parent=self)
+        worker = _OcrModelDownloadThread(model_key=sel_key, parent=self)
         self._ocr_model_download_thread = worker
 
-        def _on_prog(done, total):
+        def _on_prog(done, total, w=worker):
+            if self._ocr_model_download_thread is not w:
+                return
             cur_lbl = getattr(self, '_ocr_model_status_label', None)
             if cur_lbl is None:
                 return
             if total > 0:
                 pct = min(100, int(done * 100 / total))
-                cur_lbl.setText(tr('正在下载 PP-OCRv5 模型... {pct}%', pct=pct))
+                if is_jp_ui:
+                    cur_lbl.setText(tr('正在下载 {name} 模型... {pct}%', name=short_name, pct=pct))
+                else:
+                    cur_lbl.setText(tr('正在下载 PP-OCRv5 模型... {pct}%', pct=pct))
             else:
                 mb = done / (1024.0 * 1024.0)
-                cur_lbl.setText(tr('正在下载 PP-OCRv5 模型... {mb:.1f}MB', mb=mb))
+                if is_jp_ui:
+                    cur_lbl.setText(tr('正在下载 {name} 模型... {mb:.1f}MB', name=short_name, mb=mb))
+                else:
+                    cur_lbl.setText(tr('正在下载 PP-OCRv5 模型... {mb:.1f}MB', mb=mb))
 
-        def _on_ok(_path):
+        def _on_ok(_path, w=worker):
+            # finished_ok 可能在 QThread.run() 尚未退出时触发，先解除活跃引用防止刷新误判为仍在下载
+            if self._ocr_model_download_thread is w:
+                self._retiring_threads.add(w)
+                self._ocr_model_download_thread = None
             config['ocr_rapid_jp_model'] = True
             save_config(config)
             reset_ocr_engine()
             reset_dedup_state()
             self._refresh_ocr_gpu_model_bar()
 
-        def _on_fail(err):
+        def _on_fail(err, w=worker):
+            if self._ocr_model_download_thread is w:
+                self._retiring_threads.add(w)
+                self._ocr_model_download_thread = None
             cur_lbl = getattr(self, '_ocr_model_status_label', None)
             cur_btn = getattr(self, '_ocr_model_btn', None)
             if cur_lbl is not None:
-                cur_lbl.setText(tr('日文模型下载失败：{err}', err=str(err)[:80]))
+                if is_jp_ui:
+                    cur_lbl.setText(tr('模型下载失败：{err}', err=str(err)[:80]))
+                else:
+                    cur_lbl.setText(tr('日文模型下载失败：{err}', err=str(err)[:80]))
                 cur_lbl.setStyleSheet('color: #D70015; background: transparent; border: none;')
             if cur_btn is not None:
                 cur_btn.setText(tr('重试下载'))
@@ -4979,8 +5098,10 @@ class SettingsPanel(QFrame):
 
         def _on_fin(w=worker):
             self._retiring_threads.discard(w)
-            if self._ocr_model_download_thread is w:
+            was_active = self._ocr_model_download_thread is w
+            if was_active:
                 self._ocr_model_download_thread = None
+                self._refresh_ocr_gpu_model_bar()
             w.deleteLater()
 
         worker.progress.connect(_on_prog)
@@ -5044,6 +5165,50 @@ class SettingsPanel(QFrame):
         )
         self._cap_engine_combo = cap_combo
         self._add_combo_row(target_layout, tr('截图引擎'), cap_combo)
+
+        jp_combo = NoWheelComboBox()
+        jp_items = (
+            (
+                'default',
+                tr('默认模型（推荐）'),
+                tr('内置 PP-OCRv5 Mobile（FP16）：实时速度最快、显存占用最低，PaddleOCR 官方基线行准确率 81.29%，适合绝大多数游戏'),
+            ),
+            (
+                'ja_ui',
+                'PP-OCRv6 medium',
+                tr(
+                    'PaddleOCR 官方基线：较 PP-OCRv5 server 提升 +5.1 个百分点（复杂多场景较默认 Mobile 约 +10 个百分点/+12% 相对），'
+                    '叠加 4,932 条日服菜单微调；FP32 推理较默认 Mobile FP16 GPU 约慢 15%-35%（CPU 约慢 30%-50%），需下载约 67.4 MB'
+                ),
+            ),
+            (
+                'ja_server',
+                'PP-OCRv5 server',
+                tr(
+                    'PaddleOCR 官方基线：86.38% 对比默认 81.29%（+5.1 个百分点/+6.3% 相对），'
+                    '叠加 4,932 条日服菜单微调；官方耗时较默认 Mobile 慢约 32%-38%（DirectML FP32 对比默认 FP16 约慢 40%-60%），需下载约 76.2 MB'
+                ),
+            ),
+        )
+        for idx, (key, name, tip) in enumerate(jp_items):
+            jp_combo.addItem(name, key)
+            jp_combo.setItemData(idx, tip, Qt.ToolTipRole)
+        jp_combo.setCurrentIndex(max(0, jp_combo.findData(config.get('ocr_jp_ui_model', 'default'))))
+        jp_combo.currentIndexChanged.connect(
+            lambda _i, c=jp_combo: self._on_perf_toggle('ocr_jp_ui_model', c.currentData() or 'default')
+        )
+        self._jp_ui_model_combo = jp_combo
+        self._add_combo_row(
+            target_layout,
+            tr('RapidOCR 日文识别'),
+            jp_combo,
+            desc=tr(
+                '推荐默认 PP-OCRv5 Mobile（速度最快）。PaddleOCR 官方基线参考（日服 UI 版额外经 4,932 条日文菜单微调）：'
+                'PP-OCRv6 medium 准确率约 +10 个百分点（+12% 相对），DirectML GPU 约慢 15%-35%；'
+                'PP-OCRv5 server 准确率 +5.1 个百分点（+6.3% 相对），DirectML GPU 约慢 40%-60%。'
+                '缺失或校验失败自动回退默认模型。'
+            ),
+        )
 
         self._add_ocr_gpu_model_bar(target_layout)
 
@@ -5343,10 +5508,12 @@ class SettingsPanel(QFrame):
     def _on_perf_toggle(self, key, value):
         config[key] = value
         save_config(config)
-        if key in ('use_directml', 'ocr_rapid_jp_model'):
+        if key in ('use_directml', 'ocr_rapid_jp_model', 'ocr_jp_ui_model'):
             reset_ocr_engine()
             reset_dedup_state()
             self._refresh_ocr_gpu_model_bar()
+        elif key == 'enable_cache':
+            reset_dedup_state()
 
     def _add_cache_manage_bar(self, target_layout):
         """在翻译结果缓存开关下方添加当前缓存大小展示与清除按钮条"""
@@ -9139,7 +9306,7 @@ class SettingsWindow(QWidget):
             local_dist = frame_hash_local_distance(cur_hash, last_hash)
             frame_thresh = int(config.get('frame_hash_threshold', 4))
             local_thresh = max(frame_thresh + 2, 6)
-            if dist < frame_thresh and local_dist < local_thresh:
+            if dist < frame_thresh and local_dist < local_thresh and not anchored_text_pixels_changed(img):
                 self._pending_change_frames = 0
                 return
             # 页面关闭/切页/局部面板切换直接跳过确认帧与稳定期冷却，零延迟响应
@@ -9213,6 +9380,10 @@ class SettingsWindow(QWidget):
 
         if self.worker and self.worker.isRunning():
             return
+
+        if not is_subtitle_mode and (reconcile_overlay_labels(self.overlay) or translation_retry_due()):
+            self._last_frame_hash = None
+            self._pending_change_frames = 0
 
         if not is_subtitle_mode and config.get('frame_hash', True):
             use_dxgi_pre = (_DXGI_AVAILABLE and config.get('capture_engine', 'dxgi') == 'dxgi')

@@ -344,7 +344,7 @@ def _match_prev_anchored_items(to_translate, prev_anchored, pos_tol=18.0, fuzzy_
     return all_matched, matched_map
 
 
-def _select_keep_pending_boxes(to_translate, missed_indices, prev_anchored, offset_x=0, offset_y=0):
+def _select_keep_pending_boxes(to_translate, missed_indices, prev_anchored, offset_x=0, offset_y=0, *, verify_digits=False):
     """筛选确属原地微调/打字机续写的待重译框，切页换新文本时不保留旧页过期标签"""
     if not missed_indices or not prev_anchored:
         return []
@@ -386,7 +386,7 @@ def _select_keep_pending_boxes(to_translate, missed_indices, prev_anchored, offs
                 (min_l >= 3 and (cur_norm in p_norm or p_norm in cur_norm))
                 or _text_sim_ratio(cur_norm, p_norm, cutoff=0.35) >= 0.35
             )
-            if related:
+            if related and (not verify_digits or _extract_digits(cur_text) == _extract_digits(prev.get('text', p_norm))):
                 keep.append([[p[0] + offset_x, p[1] + offset_y] for p in box])
                 break
     return keep
