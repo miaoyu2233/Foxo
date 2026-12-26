@@ -3077,8 +3077,20 @@ class SettingsPanel(QFrame):
         # 仅在嵌入式窄视口下工具栏放不下完整按钮文案时改用紧凑标签
         buttons = (self._pack_check_updates_btn, self._pack_edit_btn, refresh_btn)
         if sum(btn.sizeHint().width() for btn in buttons) + 2 * inst_toolbar.spacing() > 610:
-            self._pack_edit_btn.setToolTip(self._pack_edit_btn.text())
+            full_label = self._pack_edit_btn.text()
             self._pack_edit_btn.setText(tr('编辑词库'))
+            old_tip = getattr(self, '_pack_edit_tooltip', None)
+            if old_tip is not None:
+                try:
+                    old_tip.hide_popup()
+                    old_tip.deleteLater()
+                except Exception:
+                    pass
+            self._pack_edit_tooltip = FoxoTooltipPopup(
+                title=tr('游戏词库与直替管理'),
+                items=[('edit', full_label, tr('编辑词库 / 技能直替'))],
+            )
+            attach_hover_tooltip(self._pack_edit_btn, self._pack_edit_tooltip, delay_ms=160)
 
         inst_lay.addLayout(inst_toolbar)
 
@@ -5300,14 +5312,13 @@ class SettingsPanel(QFrame):
 
         jp_combo = NoWheelComboBox()
         jp_items = (
-            ('default', tr('默认推荐（V6 FP16 / CPU v5）'), self._jp_ui_model_desc('default')),
-            ('v5_mobile', tr('PP-OCRv5 mobile（轻量极速）'), self._jp_ui_model_desc('v5_mobile')),
-            ('ja_ui', tr('V6 medium FP32（按需下载）'), self._jp_ui_model_desc('ja_ui')),
-            ('ja_server', tr('V5 server FP32（按需下载）'), self._jp_ui_model_desc('ja_server')),
+            ('default', tr('默认推荐（V6 FP16 / CPU v5）')),
+            ('v5_mobile', tr('PP-OCRv5 mobile（轻量极速）')),
+            ('ja_ui', tr('V6 medium FP32（按需下载）')),
+            ('ja_server', tr('V5 server FP32（按需下载）')),
         )
-        for idx, (key, name, tip) in enumerate(jp_items):
+        for key, name in jp_items:
             jp_combo.addItem(name, key)
-            jp_combo.setItemData(idx, tip, Qt.ToolTipRole)
         cur_jp_key = str(config.get('ocr_jp_ui_model', 'default') or 'default')
         if cur_jp_key not in ('default', 'v5_mobile', 'ja_ui', 'ja_server'):
             cur_jp_key = 'default'

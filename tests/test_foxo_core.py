@@ -2955,6 +2955,7 @@ class TestDirectMlJapaneseOcrAndBoundedAiConcurrency(unittest.TestCase):
             config['ocr_rapid_jp_model'] = True
             with patch.object(rapidocr_onnxruntime, 'RapidOCR', side_effect=_fake_rapid), \
                  patch.object(worker_mod, 'is_directml_available', return_value=True), \
+                 patch.object(worker_mod, 'get_jp_ui_model_path', return_value=None), \
                  patch.object(worker_mod, 'get_v5_det_model_path', return_value='/tmp/v5_det.onnx'), \
                  patch.object(worker_mod, 'get_japan_rec_model_paths', return_value=('/tmp/jp.onnx', '/tmp/jp.txt')):
                 m1 = worker_mod._get_ocr()
@@ -3000,6 +3001,7 @@ class TestDirectMlJapaneseOcrAndBoundedAiConcurrency(unittest.TestCase):
             config['ocr_rapid_jp_model'] = False
             with patch.object(rapidocr_onnxruntime, 'RapidOCR', side_effect=_fake_rapid), \
                  patch.object(worker_mod, '_has_bundled_rapidocr_v4_models', return_value=False), \
+                 patch.object(worker_mod, 'get_jp_ui_model_path', return_value=None), \
                  patch.object(worker_mod, 'get_v5_det_model_path', return_value='/tmp/v5_det.onnx'), \
                  patch.object(worker_mod, 'get_japan_rec_model_paths', return_value=('/tmp/v5_rec.onnx', '/tmp/v5_dict.txt')):
                 worker_mod._get_ocr()

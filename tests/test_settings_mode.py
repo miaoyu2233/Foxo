@@ -550,10 +550,9 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
                 self.assertEqual(combo.itemData(1), 'v5_mobile')
                 self.assertEqual(combo.itemData(2), 'ja_ui')
                 self.assertEqual(combo.itemData(3), 'ja_server')
-                self.assertIn('93.3%', combo.itemData(0, Qt.ToolTipRole))
-                self.assertIn('78.3%', combo.itemData(1, Qt.ToolTipRole))
-                self.assertIn('12.9%', combo.itemData(2, Qt.ToolTipRole))
-                self.assertIn('27.1%', combo.itemData(3, Qt.ToolTipRole))
+                # 禁止为下拉项设置原生 Qt.ToolTipRole，避免悬停时弹出系统黑底 QToolTip
+                for i in range(combo.count()):
+                    self.assertIsNone(combo.itemData(i, Qt.ToolTipRole))
 
                 # 说明文字应位于下拉选框正下方同一右列容器，且仅展示当前选中模型
                 self.assertIs(desc_lbl.parentWidget(), combo.parentWidget())
