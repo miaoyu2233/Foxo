@@ -58,24 +58,18 @@ Foxo ships pre-tuned for Azur Promilia's 3D dynamic backgrounds and stylized Jap
 - **FP16 6-Bucket Fixed-Shape Inference (`ocr_directml_fp16=True`)**: Ships with `ch_PP-OCRv5_rec_mobile_fp16.onnx` (~`49%` smaller, auto-falling back to FP32 if needed while keeping `ch_PP-OCRv5_det_mobile.onnx` in FP32 for recall). Recognized text lines are grouped into `6` pre-warmed fixed-shape buckets (narrow `8x` `320/512/640`, wide `4x` `896/1152/1536`) with preallocated tensor buffers, `cp932` CTC character filtering in Japanese mode, same-row fragment merging, and box-level dirty-rect skipping to boost outlined text accuracy and eliminate menu stalls.
 - **Smart Routing & Bundled Models (`ocr_engine='auto'`)**: Automatically prioritizes RapidOCR DirectML GPU (NVIDIA / AMD / Intel) with local PP-OCRv5 weights (keeping v4 fallback), falling back seamlessly to zero-VRAM Windows WinRT OCR (with large-frame tiling) or CPU RapidOCR. The `Foxo-Setup.exe` installer pre-bundles DirectML and the PP-OCRv5 Mobile FP16/FP32 weights; source users can also pull weights in **Settings -> Performance**.
 
-#### Optional Japanese UI Recognizers and Numeric Terms
+#### Japanese UI Recognizers (PC DirectML Default V6 FP16) & Numeric Terms
 
-- **Built-in One-Click Download & Verification (Windows)**: Under **Settings -> Performance -> RapidOCR Japanese Recognition**, you can optionally switch to `PP-OCRv6 medium` or `PP-OCRv5 server` Japanese UI recognizers (sourced from [ExpGiftia/Foxo v0.4.0](https://github.com/ExpGiftia/Foxo/releases/tag/v0.4.0), derived from PaddleOCR under Apache License 2.0 with CTC heads fine-tuned on 4,932 synthetic Japanese game-menu lines). When not installed locally, click the in-app download button to fetch it in the background into `models/ocr/` with automatic mirror fallback, a 100 MB size cap, and strict SHA-256 verification on both the outer ZIP and inner ONNX file. Applies only to Japanese input when JP enhancement is enabled, falling back cleanly to the default model if missing or invalid.
-- **Apples-to-Apples Base Accuracy** (source: `PaddlePaddle/PaddleOCR` PP-OCRv6 official 15-category in-house benchmark, line-level exact match; JP UI weights additionally fine-tune the CTC head on 4,932 synthetic Japanese game-menu lines, and live in-game accuracy is unmeasured):
+- **Bundled `PP-OCRv6 medium FP16` Default on PC DirectML**: On Windows with DirectML enabled and Japanese input, Foxo defaults to the bundled `PP-OCRv6_medium_rec_ja_ui_fp16.onnx` (`36.6 MiB`, FP32 I/O + embedded dictionary, SHA-256 verified, derived from PaddleOCR under Apache License 2.0 and [ExpGiftia/Foxo v0.4.0](https://github.com/ExpGiftia/Foxo/releases/tag/v0.4.0) fine-tuned on 4,932 synthetic Japanese game-menu lines). On CPU-only setups or if any non-finite output/load error occurs at runtime, Foxo automatically falls back to the bundled `PP-OCRv5 mobile` model. First-run DX12 shader compilation takes ~`30-50s` (tracked with a live progress bar in Settings and Home status), while subsequent warm starts take ~`1.9s`. The Android app remains on the lightweight bundled `PP-OCRv5 mobile` model.
+- **Optional On-Demand Downloads (Windows)**: Under **Settings -> Performance -> RapidOCR Japanese Recognition**, you can switch anytime to lightweight `PP-OCRv5 mobile`, or download optional FP32 weights in the background (`PP-OCRv6 medium FP32` ~`67.4 MB` ZIP or `PP-OCRv5 server FP32` ~`76.2 MB` ZIP, with automatic mirror fallback, 100 MB cap, and dual outer ZIP + inner ONNX SHA-256 verification).
+- **Measured Local Benchmarks** (Windows discrete GPU DirectML + CPU benchmark, `onnxruntime 1.24.4`, Foxo production pipeline with `ch_PP-OCRv5_det_mobile.onnx`, 6-bucket inference, and `cp932` filtering; 60-line Japanese game-UI suite with 25 clean 720p lines + 35 hard 1080p outlined/noisy-bg lines):
 
-| Model Option (Base) | Download Size | 15-Cat W-Avg | Japanese (JP) | Screen | Artistic |
-| :--- | :--- | ---: | ---: | ---: | ---: |
-| **Default Model (Recommended)** (`PP-OCRv5_mobile_rec`) | Bundled (FP16 `~8.4 MB`) | `73.7%` (baseline) | `75.8%` (baseline) | `57.6%` (baseline) | `54.0%` (baseline) |
-| **PP-OCRv6 medium** (`PP-OCRv6_medium_rec` JP UI) | `~67.4 MB` ZIP (FP32) | `83.2%` (`+9.5pp`) | `90.5%` (`+14.7pp`) | `82.5%` (`+24.9pp`) | `71.2%` (`+17.2pp`) |
-| **PP-OCRv5 server** (`PP-OCRv5_server_rec` JP UI) | `~76.2 MB` ZIP (FP32) | `78.1%` (`+4.4pp`) | `73.7%` (`-2.1pp`, relies on fine-tuning) | `68.1%` (`+10.5pp`) | `64.0%` (`+10.0pp`) |
-
-- **Apples-to-Apples Single-Module Recognition Latency** (source: `PaddlePaddle/PaddleOCR` `text_recognition.en.md` §5.1, NVIDIA A100 40G + `onnxruntime-gpu 1.23.2` FP32 single sample; Windows DirectML FP16 vs FP32 latency is unmeasured, and pure CPU latency is substantially heavier for medium/server than Mobile):
-
-| Base Model | ORT Inference | ORT End-to-End | Inference Latency vs Default |
-| :--- | ---: | ---: | :--- |
-| **PP-OCRv5_mobile_rec (Default, Recommended)** | `2.05 ms` | `4.91 ms` | Baseline (Foxo bundles DirectML FP16: fastest speed, lowest VRAM) |
-| **PP-OCRv6_medium_rec** | `2.28 ms` | `4.97 ms` | `+11.2%` inference (`+1.2%` E2E); heavier on CPU/DirectML FP32 |
-| **PP-OCRv5_server_rec** | `3.15 ms` | `5.98 ms` | `+53.7%` inference (`+21.8%` E2E); heaviest on CPU/DirectML |
+| Model Option | Model Size | 60-Line JP UI Norm Acc (1-CER) | DirectML GPU Full 720p / 1080p (vs v5 mobile) | DirectML Dedicated VRAM (Delta) | Cold Compile / Warm Start | CPU Benchmark 25-Line |
+| :--- | ---: | ---: | :--- | ---: | :--- | :--- |
+| **Default: `V6 medium FP16` (GPU only)** | `36.6 MiB` (bundled) | **93.3%** (`99.34%`, `+15.0pp`) | `341.6 ms` / `440.5 ms` (**+9.7% / +11.9%**) | `621.4 MiB` (`+59.3 MiB`) | `~46.2 s` / **`1.88 s`** | Auto-fallback to `v5 mobile` |
+| **`PP-OCRv5 mobile` (Lightweight)** | `8.0 MiB` FP16 / `15.9 MiB` CPU (bundled) | `78.3%` (`97.53%`, baseline) | `311.3 ms` / `393.5 ms` (baseline) | `562.1 MiB` (baseline) | `~0.5 s` / **`1.72 s`** | `1.09 s` (`1.0x` baseline) |
+| **`V6 medium FP32` (Download)** | `73.1 MiB` (`~67.4 MB` ZIP) | **93.3%** (`99.34%`, matches FP16) | `351.5 ms` / `448.7 ms` (`+12.9% / +14.0%`) | `729.6 MiB` (`+167.5 MiB`) | `~38.5 s` / `1.93 s` | `11.75 s` (`10.8x` slower) |
+| **`V5 server FP32` (Download)** | `80.7 MiB` (`~76.2 MB` ZIP) | `91.7%` (`99.01%`, `+13.3pp`) | `395.7 ms` / `501.1 ms` (`+27.1% / +27.3%`) | `976.2 MiB` (`+414.1 MiB`) | `~22.5 s` / `2.11 s` | `24.25 s` (`22.2x` slower) |
 
 - **Numeric `terms` Templates**: Game pack `terms` support labeled numeric templates (for example, `"残り{0}回": "{0} attempts left"` translates `残り12回` directly to `12 attempts left`); repeated placeholders must match, while numeric-only and ambiguous entries are skipped.
 

@@ -26,6 +26,7 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
         self._orig_recording = bool(config.get('allow_screen_recording', False))
         self._orig_log_max_files = int(config.get('log_max_files', 10))
         self._orig_jp_ui_model = config.get('ocr_jp_ui_model', 'default')
+        self._orig_use_directml = bool(config.get('use_directml', True))
 
     def tearDown(self):
         config['settings_mode'] = self._orig_settings_mode
@@ -34,6 +35,7 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
         config['allow_screen_recording'] = self._orig_recording
         config['log_max_files'] = self._orig_log_max_files
         config['ocr_jp_ui_model'] = self._orig_jp_ui_model
+        config['use_directml'] = self._orig_use_directml
 
     def test_default_settings_mode_and_load_config_validation(self):
         self.assertEqual(DEFAULT_CONFIG['settings_mode'], 'simple')
@@ -195,10 +197,23 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
             '正在请求翻译接口...',
             '编辑词库',
             'RapidOCR 日文识别',
-            '默认模型（推荐）',
-            '内置 PP-OCRv5 mobile（支持 DirectML FP16，约 8.4 MB）：实时速度最快、显存最低。PaddleOCR 15类同口径基准：日文 75.8%、屏幕 57.6%、均分 73.7%；A100 ORT 单推理 2.05 ms。',
-            '日服 UI 微调版（FP32，约 67.4 MB）：PaddleOCR 15类同口径基座较默认 日文 90.5%（+14.7 百分点）、屏幕 82.5%（+24.9 百分点）、均分 83.2%（+9.5 百分点）；A100 ORT 单推理耗时 +11.2%（2.28 vs 2.05 ms），纯 CPU/DirectML FP32 更重（DirectML 未实测）。',
-            '日服 UI 微调版（FP32，约 76.2 MB）：PaddleOCR 15类同口径基座较默认 屏幕 68.1%（+10.5 百分点）、艺术字 64.0%（+10.0 百分点）、均分 78.1%（+4.4 百分点），基座日文 73.7%（-2.1 百分点，依赖 4,932 条日文菜单微调）；A100 ORT 单推理耗时 +53.7%（3.15 vs 2.05 ms），纯 CPU/DirectML 开销最大（DirectML 未实测）。',
+            '默认推荐（V6 FP16 / CPU v5）',
+            'PP-OCRv5 mobile（轻量极速）',
+            'V6 medium FP32（按需下载）',
+            'V5 server FP32（按需下载）',
+            '内置日服 UI 微调 V6 medium FP16（36.6 MB，仅显卡）：实测 60 行日文游戏 UI 规范整行率 93.3%（较 v5 mobile +15.0 百分点），DirectML 实测整帧约慢 9.7%～11.9%、显存仅增 59 MB；首次编译约 46 秒，二次启动约 1.9 秒。纯 CPU 或异常时自动回退内置 v5 mobile。',
+            '内置 PP-OCRv5 mobile（DirectML FP16 8.0 MB / CPU FP32 15.9 MB）：速度最快、显存与冷启动最低（DirectML 实测显存 562 MB，首次预热 0.5 秒；60 行日文游戏 UI 78.3%）。适合低显存显卡或纯 CPU 环境。',
+            '按需下载 V6 medium FP32（约 67.4 MB ZIP，SHA-256 校验）：实测精度与 V6 FP16 完全一致（93.3%），DirectML 实测整帧慢 12.9%～14.0%、显存增 168 MB；纯 CPU 实测慢 10.8 倍，不建议纯 CPU 使用。',
+            '按需下载 V5 server FP32（约 76.2 MB ZIP，SHA-256 校验）：实测 60 行日文游戏 UI 91.7%（+13.3 百分点），DirectML 实测整帧慢 27.1%～27.3%、显存增 414 MB；纯 CPU 实测慢 22.2 倍，仅建议高显存独显对比使用。',
+            'PP-OCRv6 medium FP16（默认）已就绪',
+            'DirectML 已自动回退 PP-OCRv5 mobile',
+            'CPU 模式',
+            '自动回退内置 PP-OCRv5 mobile',
+            '预热编译中...',
+            '首次显卡编译优化中...',
+            '首次显卡编译优化中 ({cur}/{tot})...',
+            '首次显卡编译优化中（加载模型，首次约 30-50 秒，二次启动约 1-2 秒）...',
+            '首次显卡编译优化中 ({cur}/{tot})，首次约 30-50 秒，二次启动约 1-2 秒...',
             '模型已校验就绪',
             '{name} 日服 UI 模型：已就绪（SHA-256 已校验）',
             '{name} 已校验（仅日语且开启日文增强时生效）',
@@ -512,6 +527,7 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
                  patch('foxo.ui.settings_window.reset_ocr_engine'), \
                  patch('foxo.ui.settings_window.reset_dedup_state'):
                 set_language('zh-CN')
+                config['use_directml'] = True
                 panel = SettingsPanel(logo_icon=QIcon())
                 panel.setAttribute(Qt.WA_DontShowOnScreen, True)
                 panel.resize(852, 560)
@@ -521,47 +537,87 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
 
                 combo = panel._jp_ui_model_combo
                 desc_lbl = panel._jp_ui_model_desc_label
+                pbar = panel._ocr_warmup_progress_bar
                 self.assertIsNotNone(combo)
                 self.assertIsNotNone(desc_lbl)
-                self.assertEqual(combo.count(), 3)
+                self.assertIsNotNone(pbar)
+                self.assertTrue(pbar.isHidden())
+                self.assertEqual(combo.count(), 4)
+                if self.app.platformName() != 'offscreen':
+                    self.assertLessEqual(combo.sizeHint().width(), combo.width())
                 self.assertEqual(combo.itemData(0), 'default')
                 self.assertIn('推荐', combo.itemText(0))
-                self.assertEqual(combo.itemData(1), 'ja_ui')
-                self.assertEqual(combo.itemData(2), 'ja_server')
-                self.assertIn('+11.2%', combo.itemData(1, Qt.ToolTipRole))
-                self.assertIn('+53.7%', combo.itemData(2, Qt.ToolTipRole))
+                self.assertEqual(combo.itemData(1), 'v5_mobile')
+                self.assertEqual(combo.itemData(2), 'ja_ui')
+                self.assertEqual(combo.itemData(3), 'ja_server')
+                self.assertIn('93.3%', combo.itemData(0, Qt.ToolTipRole))
+                self.assertIn('78.3%', combo.itemData(1, Qt.ToolTipRole))
+                self.assertIn('12.9%', combo.itemData(2, Qt.ToolTipRole))
+                self.assertIn('27.1%', combo.itemData(3, Qt.ToolTipRole))
 
                 # 说明文字应位于下拉选框正下方同一右列容器，且仅展示当前选中模型
                 self.assertIs(desc_lbl.parentWidget(), combo.parentWidget())
                 self.assertGreaterEqual(desc_lbl.geometry().top(), combo.geometry().bottom())
                 self.assertLessEqual(abs(desc_lbl.geometry().left() - combo.geometry().left()), 2)
-                self.assertIn('75.8%', desc_lbl.text())
-                self.assertIn('2.05 ms', desc_lbl.text())
-                self.assertNotIn('+14.7', desc_lbl.text())
-                self.assertNotIn('+53.7%', desc_lbl.text())
+                self.assertIn('93.3%', desc_lbl.text())
+                self.assertIn('59 MB', desc_lbl.text())
+                self.assertNotIn('414 MB', desc_lbl.text())
+                self.assertNotIn('562 MB', desc_lbl.text())
 
-                # 切换至 ja_ui：说明文字动态切换为 PP-OCRv6 medium，且未下载时展示一键下载按钮
+                # 纯 CPU 模式下选择 default 时明确提示自动回退内置 PP-OCRv5 mobile
+                config['use_directml'] = False
+                with patch('foxo.ui.settings_window.is_japan_rec_model_ready', return_value=True):
+                    panel._refresh_ocr_gpu_model_bar()
+                    self.app.processEvents()
+                    self.assertIn('CPU', panel._ocr_model_status_label.text())
+                    self.assertIn('PP-OCRv5 mobile', panel._ocr_model_status_label.text())
+
+                # DirectML 就绪且 V6 FP16 就绪时显示默认 V6 FP16 已就绪
+                config['use_directml'] = True
+                with patch('foxo.ui.settings_window._DIRECTML_AVAILABLE', True), \
+                     patch('foxo.ui.settings_window.is_v6_fp16_runtime_fallback_active', return_value=False), \
+                     patch('foxo.ui.settings_window.is_v6_fp16_model_ready', return_value=True):
+                    panel._refresh_ocr_gpu_model_bar()
+                    self.app.processEvents()
+                    self.assertIn('PP-OCRv6 medium FP16', panel._ocr_model_status_label.text())
+
+                # 显卡编译预热进度条在编译期间显示并更新，完成后自动隐藏
+                panel.set_ocr_warmup_progress(3, 7, 'bucket_640')
+                self.app.processEvents()
+                self.assertFalse(pbar.isHidden())
+                self.assertEqual(pbar.value(), 3)
+                self.assertIn('3/6', panel._ocr_model_status_label.text())
+                self.assertFalse(panel._ocr_model_btn.isEnabled())
+                panel.set_ocr_warmup_progress(7, 7, 'done')
+                self.app.processEvents()
+                self.assertTrue(pbar.isHidden())
+
+                # 切换至 v5_mobile：说明文字动态切换为 PP-OCRv5 mobile
+                combo.setCurrentIndex(1)
+                self.app.processEvents()
+                self.assertEqual(config['ocr_jp_ui_model'], 'v5_mobile')
+                self.assertIn('562 MB', desc_lbl.text())
+                self.assertNotIn('59 MB', desc_lbl.text())
+
+                # 切换至 ja_ui：说明文字动态切换为 V6 medium FP32，且未下载时展示一键下载按钮
                 with patch('foxo.ui.settings_window.is_jp_ui_model_downloaded', return_value=False):
-                    combo.setCurrentIndex(1)
+                    combo.setCurrentIndex(2)
                     self.app.processEvents()
                     self.assertEqual(config['ocr_jp_ui_model'], 'ja_ui')
                     self.assertTrue(panel._ocr_model_btn.isEnabled())
                     self.assertIn('PP-OCRv6', panel._ocr_model_btn.text())
-                    self.assertIn('90.5%', desc_lbl.text())
-                    self.assertIn('+11.2%', desc_lbl.text())
-                    self.assertNotIn('+53.7%', desc_lbl.text())
-                    self.assertNotIn('8.4 MB', desc_lbl.text())
+                    self.assertIn('168 MB', desc_lbl.text())
+                    self.assertNotIn('414 MB', desc_lbl.text())
 
-                    # 切换至 ja_server：说明文字动态切换为 PP-OCRv5 server
-                    combo.setCurrentIndex(2)
+                    # 切换至 ja_server：说明文字动态切换为 V5 server FP32
+                    combo.setCurrentIndex(3)
                     self.app.processEvents()
                     self.assertEqual(config['ocr_jp_ui_model'], 'ja_server')
-                    self.assertIn('68.1%', desc_lbl.text())
-                    self.assertIn('+53.7%', desc_lbl.text())
-                    self.assertNotIn('90.5%', desc_lbl.text())
+                    self.assertIn('414 MB', desc_lbl.text())
+                    self.assertNotIn('168 MB', desc_lbl.text())
 
                     # 切回 ja_ui 继续验证后台下载流程
-                    combo.setCurrentIndex(1)
+                    combo.setCurrentIndex(2)
                     self.app.processEvents()
 
                 # 点击下载在后台线程调用 download_jp_ui_model，绝不阻塞主线程
@@ -690,6 +746,18 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
                 mock_retry.assert_called_once()
                 self.assertIsNone(win._last_frame_hash)
                 self.assertEqual(win._pending_change_frames, 0)
+
+                # 空闲时显卡编译预热信号应同步更新主页状态文本，完成后恢复「已停止」；运行中不覆盖翻译状态
+                win.running = False
+                win._manual_page_active = False
+                win._on_ocr_warmup_progress(2, 7, 'bucket_512')
+                self.assertIn('2/6', win.status_label.text())
+                win._on_ocr_warmup_progress(7, 7, 'done')
+                self.assertEqual(win.status_label.text(), tr('已停止'))
+                win.running = True
+                win.status_label.setText('翻译中')
+                win._on_ocr_warmup_progress(3, 7, 'bucket_640')
+                self.assertEqual(win.status_label.text(), '翻译中')
         finally:
             config['frame_confirm_frames'] = orig_confirm
             if win is not None:

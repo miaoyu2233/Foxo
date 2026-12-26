@@ -147,6 +147,7 @@ try:
         get_active_ocr_model_version,
         get_jp_ui_model_path,
         is_jp_ui_model_downloaded,
+        is_v6_fp16_model_ready,
         download_jp_ui_model,
         JP_UI_MODEL_META,
     )
@@ -164,10 +165,13 @@ except ImportError:
     def get_active_ocr_model_version():
         return ''
 
-    def get_jp_ui_model_path():
+    def get_jp_ui_model_path(*_a, **_kw):
         return None
 
     def is_jp_ui_model_downloaded(*_a, **_kw):
+        return False
+
+    def is_v6_fp16_model_ready():
         return False
 
     def download_jp_ui_model(*_a, **_kw):
@@ -322,6 +326,7 @@ from foxo.worker import (
     anchored_text_pixels_changed,
     reconcile_overlay_labels,
     translation_retry_due,
+    is_v6_fp16_runtime_fallback_active,
 )
 from foxo.ui.overlay import TranslationOverlay
 from foxo.ui.region_selector import RegionSelector
@@ -1827,6 +1832,7 @@ class SettingsPanel(QFrame):
     relaunch_admin_requested = Signal()
     packs_changed = Signal()
     recording_mode_changed = Signal(bool)
+    ocr_warmup_requested = Signal()
 
     _CTRL_COL_W = 280
     _FORM_LABEL_W = 86
@@ -1843,6 +1849,7 @@ class SettingsPanel(QFrame):
         self._update_check_thread = None
         self._update_download_thread = None
         self._ocr_model_download_thread = None
+        self._ocr_warmup_state = None
         self._pack_build_thread = None
         self._pack_catalog_thread = None
         self._pack_sync_thread = None
@@ -4921,14 +4928,18 @@ class SettingsPanel(QFrame):
         reset_dedup_state()
 
     def _add_ocr_gpu_model_bar(self, target_layout):
-        """在引擎选择下方展示 DirectML 显卡加速与 PP-OCRv5 日文增强模型状态及下载入口"""
+        """在引擎选择下方展示 DirectML 显卡加速、日文模型状态、编译进度条与下载入口"""
         bar = QFrame()
         bar.setObjectName('ocrModelBar')
         bar.setStyleSheet(
             'QFrame#ocrModelBar { background: #F9ECE6; border: 1px solid #EADAD3; border-radius: 10px; }'
         )
-        bar_lay = QHBoxLayout(bar)
-        bar_lay.setContentsMargins(12, 8, 10, 8)
+        bar_outer = QVBoxLayout(bar)
+        bar_outer.setContentsMargins(12, 8, 10, 8)
+        bar_outer.setSpacing(6)
+
+        bar_lay = QHBoxLayout()
+        bar_lay.setContentsMargins(0, 0, 0, 0)
         bar_lay.setSpacing(10)
 
         self._ocr_model_status_label = QLabel('')
@@ -4942,8 +4953,33 @@ class SettingsPanel(QFrame):
         self._ocr_model_btn.setFixedHeight(32)
         self._ocr_model_btn.clicked.connect(self._on_download_jp_model_clicked)
         bar_lay.addWidget(self._ocr_model_btn, 0, Qt.AlignVCenter)
+        bar_outer.addLayout(bar_lay)
+
+        self._ocr_warmup_progress_bar = QProgressBar()
+        self._ocr_warmup_progress_bar.setObjectName('ocrWarmupBar')
+        self._ocr_warmup_progress_bar.setRange(0, 7)
+        self._ocr_warmup_progress_bar.setValue(0)
+        self._ocr_warmup_progress_bar.setTextVisible(False)
+        self._ocr_warmup_progress_bar.setFixedHeight(6)
+        self._ocr_warmup_progress_bar.setStyleSheet(
+            'QProgressBar#ocrWarmupBar { background: #FCE2C9; border: none; border-radius: 3px; }'
+            'QProgressBar#ocrWarmupBar::chunk { background: #FF9500; border-radius: 3px; }'
+        )
+        self._ocr_warmup_progress_bar.hide()
+        bar_outer.addWidget(self._ocr_warmup_progress_bar)
 
         target_layout.addWidget(bar)
+        self._refresh_ocr_gpu_model_bar()
+
+    def set_ocr_warmup_progress(self, step: int, total: int, stage: str):
+        """更新设置页性能栏的显卡编译/预热进度条（由主线程信号安全驱动）"""
+        t_val = max(1, int(total or 1))
+        s_val = max(0, int(step or 0))
+        st = str(stage or '')
+        if st == 'done' or s_val >= t_val:
+            self._ocr_warmup_state = None
+        else:
+            self._ocr_warmup_state = (s_val, t_val, st)
         self._refresh_ocr_gpu_model_bar()
 
     @staticmethod
@@ -4964,37 +5000,79 @@ class SettingsPanel(QFrame):
 
     @staticmethod
     def _jp_ui_model_desc(model_key: str) -> str:
+        if model_key == 'v5_mobile':
+            return tr(
+                '内置 PP-OCRv5 mobile（DirectML FP16 8.0 MB / CPU FP32 15.9 MB）：'
+                '速度最快、显存与冷启动最低（DirectML 实测显存 562 MB，首次预热 0.5 秒；'
+                '60 行日文游戏 UI 78.3%）。适合低显存显卡或纯 CPU 环境。'
+            )
         if model_key == 'ja_ui':
             return tr(
-                '日服 UI 微调版（FP32，约 67.4 MB）：PaddleOCR 15类同口径基座较默认 '
-                '日文 90.5%（+14.7 百分点）、屏幕 82.5%（+24.9 百分点）、均分 83.2%（+9.5 百分点）；'
-                'A100 ORT 单推理耗时 +11.2%（2.28 vs 2.05 ms），纯 CPU/DirectML FP32 更重（DirectML 未实测）。'
+                '按需下载 V6 medium FP32（约 67.4 MB ZIP，SHA-256 校验）：'
+                '实测精度与 V6 FP16 完全一致（93.3%），DirectML 实测整帧慢 12.9%～14.0%、'
+                '显存增 168 MB；纯 CPU 实测慢 10.8 倍，不建议纯 CPU 使用。'
             )
         if model_key == 'ja_server':
             return tr(
-                '日服 UI 微调版（FP32，约 76.2 MB）：PaddleOCR 15类同口径基座较默认 '
-                '屏幕 68.1%（+10.5 百分点）、艺术字 64.0%（+10.0 百分点）、均分 78.1%（+4.4 百分点），'
-                '基座日文 73.7%（-2.1 百分点，依赖 4,932 条日文菜单微调）；'
-                'A100 ORT 单推理耗时 +53.7%（3.15 vs 2.05 ms），纯 CPU/DirectML 开销最大（DirectML 未实测）。'
+                '按需下载 V5 server FP32（约 76.2 MB ZIP，SHA-256 校验）：'
+                '实测 60 行日文游戏 UI 91.7%（+13.3 百分点），DirectML 实测整帧慢 27.1%～27.3%、'
+                '显存增 414 MB；纯 CPU 实测慢 22.2 倍，仅建议高显存独显对比使用。'
             )
         return tr(
-            '内置 PP-OCRv5 mobile（支持 DirectML FP16，约 8.4 MB）：实时速度最快、显存最低。'
-            'PaddleOCR 15类同口径基准：日文 75.8%、屏幕 57.6%、均分 73.7%；A100 ORT 单推理 2.05 ms。'
+            '内置日服 UI 微调 V6 medium FP16（36.6 MB，仅显卡）：'
+            '实测 60 行日文游戏 UI 规范整行率 93.3%（较 v5 mobile +15.0 百分点），'
+            'DirectML 实测整帧约慢 9.7%～11.9%、显存仅增 59 MB；'
+            '首次编译约 46 秒，二次启动约 1.9 秒。纯 CPU 或异常时自动回退内置 v5 mobile。'
         )
+
+    def _is_selected_jp_model_locally_ready(self, sel_key: str) -> bool:
+        if sel_key == 'ja_ui' or sel_key == 'ja_server':
+            return bool(is_jp_ui_model_downloaded(sel_key))
+        if sel_key == 'v5_mobile':
+            return bool(is_japan_rec_model_ready())
+        return bool(is_v6_fp16_model_ready() or is_japan_rec_model_ready())
 
     def _refresh_ocr_gpu_model_bar(self):
         lbl = getattr(self, '_ocr_model_status_label', None)
         btn = getattr(self, '_ocr_model_btn', None)
+        pbar = getattr(self, '_ocr_warmup_progress_bar', None)
         sel_key = str(config.get('ocr_jp_ui_model', 'default') or 'default')
-        if sel_key not in ('default', 'ja_ui', 'ja_server'):
+        if sel_key not in ('default', 'v5_mobile', 'ja_ui', 'ja_server'):
             sel_key = 'default'
         desc_lbl = getattr(self, '_jp_ui_model_desc_label', None)
         if desc_lbl is not None:
             desc_lbl.setText(self._jp_ui_model_desc(sel_key))
         if lbl is None or btn is None:
             return
-        dml_txt = tr('DirectML GPU 已就绪') if _DIRECTML_AVAILABLE else tr('DirectML 未启用（CPU 模式）')
+        dml_enabled = bool(config.get('use_directml', True)) and _DIRECTML_AVAILABLE
+        dml_txt = tr('DirectML GPU 已就绪') if dml_enabled else tr('DirectML 未启用（CPU 模式）')
         downloading = _is_thread_running(self._ocr_model_download_thread)
+        warmup = getattr(self, '_ocr_warmup_state', None)
+
+        if warmup is not None and not downloading:
+            step, total, stage = warmup
+            if pbar is not None:
+                pbar.setRange(0, max(1, total))
+                pbar.setValue(max(0, min(step, total)))
+                pbar.show()
+            bucket_total = max(1, total - 1)
+            if stage == 'load' or step <= 0:
+                msg = tr('首次显卡编译优化中（加载模型，首次约 30-50 秒，二次启动约 1-2 秒）...')
+            else:
+                msg = tr(
+                    '首次显卡编译优化中 ({cur}/{tot})，首次约 30-50 秒，二次启动约 1-2 秒...',
+                    cur=min(step, bucket_total),
+                    tot=bucket_total,
+                )
+            lbl.setText(msg)
+            lbl.setStyleSheet('color: #C46A00; background: transparent; border: none;')
+            btn.setText(tr('预热编译中...'))
+            btn.setEnabled(False)
+            btn.updateGeometry()
+            return
+
+        if pbar is not None:
+            pbar.hide()
 
         if sel_key in ('ja_ui', 'ja_server'):
             short_name = self._jp_ui_model_short_name(sel_key)
@@ -5030,6 +5108,31 @@ class SettingsPanel(QFrame):
             btn.updateGeometry()
             return
 
+        if sel_key == 'default':
+            if dml_enabled:
+                if is_v6_fp16_runtime_fallback_active():
+                    lbl.setText(f'{dml_txt}  ·  ' + tr('DirectML 已自动回退 PP-OCRv5 mobile'))
+                    lbl.setStyleSheet('color: #C46A00; background: transparent; border: none;')
+                    btn.setText(tr('日文模型已就绪'))
+                    btn.setEnabled(False)
+                    btn.updateGeometry()
+                    return
+                if is_v6_fp16_model_ready():
+                    lbl.setText(f'{dml_txt}  ·  ' + tr('PP-OCRv6 medium FP16（默认）已就绪'))
+                    lbl.setStyleSheet('color: #1F8E3D; background: transparent; border: none;')
+                    btn.setText(tr('日文模型已就绪'))
+                    btn.setEnabled(False)
+                    btn.updateGeometry()
+                    return
+            else:
+                if is_japan_rec_model_ready():
+                    lbl.setText(tr('CPU 模式') + '  ·  ' + tr('自动回退内置 PP-OCRv5 mobile'))
+                    lbl.setStyleSheet('color: #57534E; background: transparent; border: none;')
+                    btn.setText(tr('日文模型已就绪'))
+                    btn.setEnabled(False)
+                    btn.updateGeometry()
+                    return
+
         ready = is_japan_rec_model_ready()
         if ready:
             ver = get_active_ocr_model_version()
@@ -5053,7 +5156,7 @@ class SettingsPanel(QFrame):
         if _is_thread_running(self._ocr_model_download_thread):
             return
         sel_key = str(config.get('ocr_jp_ui_model', 'default') or 'default')
-        if sel_key not in ('default', 'ja_ui', 'ja_server'):
+        if sel_key not in ('default', 'v5_mobile', 'ja_ui', 'ja_server'):
             sel_key = 'default'
         is_jp_ui = sel_key in ('ja_ui', 'ja_server')
         short_name = self._jp_ui_model_short_name(sel_key)
@@ -5102,6 +5205,12 @@ class SettingsPanel(QFrame):
             reset_ocr_engine()
             reset_dedup_state()
             self._refresh_ocr_gpu_model_bar()
+            if (
+                bool(config.get('ocr_warmup', True))
+                and bool(config.get('use_directml', True))
+                and _DIRECTML_AVAILABLE
+            ):
+                self.ocr_warmup_requested.emit()
 
         def _on_fail(err, w=worker):
             if self._ocr_model_download_thread is w:
@@ -5191,15 +5300,16 @@ class SettingsPanel(QFrame):
 
         jp_combo = NoWheelComboBox()
         jp_items = (
-            ('default', tr('默认模型（推荐）'), self._jp_ui_model_desc('default')),
-            ('ja_ui', 'PP-OCRv6 medium', self._jp_ui_model_desc('ja_ui')),
-            ('ja_server', 'PP-OCRv5 server', self._jp_ui_model_desc('ja_server')),
+            ('default', tr('默认推荐（V6 FP16 / CPU v5）'), self._jp_ui_model_desc('default')),
+            ('v5_mobile', tr('PP-OCRv5 mobile（轻量极速）'), self._jp_ui_model_desc('v5_mobile')),
+            ('ja_ui', tr('V6 medium FP32（按需下载）'), self._jp_ui_model_desc('ja_ui')),
+            ('ja_server', tr('V5 server FP32（按需下载）'), self._jp_ui_model_desc('ja_server')),
         )
         for idx, (key, name, tip) in enumerate(jp_items):
             jp_combo.addItem(name, key)
             jp_combo.setItemData(idx, tip, Qt.ToolTipRole)
         cur_jp_key = str(config.get('ocr_jp_ui_model', 'default') or 'default')
-        if cur_jp_key not in ('default', 'ja_ui', 'ja_server'):
+        if cur_jp_key not in ('default', 'v5_mobile', 'ja_ui', 'ja_server'):
             cur_jp_key = 'default'
         jp_combo.setCurrentIndex(max(0, jp_combo.findData(cur_jp_key)))
         jp_combo.currentIndexChanged.connect(
@@ -5544,7 +5654,16 @@ class SettingsPanel(QFrame):
         if key in ('use_directml', 'ocr_rapid_jp_model', 'ocr_jp_ui_model'):
             reset_ocr_engine()
             reset_dedup_state()
+            self._ocr_warmup_state = None
             self._refresh_ocr_gpu_model_bar()
+            sel_key = str(config.get('ocr_jp_ui_model', 'default') or 'default')
+            if (
+                bool(config.get('ocr_warmup', True))
+                and bool(config.get('use_directml', True))
+                and _DIRECTML_AVAILABLE
+                and self._is_selected_jp_model_locally_ready(sel_key)
+            ):
+                self.ocr_warmup_requested.emit()
         elif key == 'enable_cache':
             reset_dedup_state()
 
@@ -7669,6 +7788,7 @@ class _ClipboardTranslateThread(QThread):
 
 class SettingsWindow(QWidget):
     _precheck_ready = Signal(int, str, object, object, object)
+    _ocr_warmup_progress = Signal(int, int, str)
 
     def __init__(self):
         super().__init__()
@@ -7683,6 +7803,9 @@ class SettingsWindow(QWidget):
         self._precheck_gen = 0
         self._precheck_inflight = False
         self._precheck_ready.connect(self._on_precheck_ready)
+        self._ocr_warmup_gen = 0
+        self._ocr_warmup_active = False
+        self._ocr_warmup_progress.connect(self._on_ocr_warmup_progress)
         self._last_error_toast = ('', 0.0)
         self._drag_pos = None
         self.target_hwnd = None
@@ -7757,20 +7880,68 @@ class SettingsWindow(QWidget):
         p.fillRect(self.rect(), QBrush(QColor(0, 0, 0, 0)))
         p.end()
 
+    def _on_ocr_warmup_progress(self, step: int, total: int, stage: str):
+        if getattr(self, '_closing', False):
+            return
+        sp = getattr(self, 'settings_panel', None)
+        if sp is not None:
+            sp.set_ocr_warmup_progress(step, total, stage)
+        lbl = getattr(self, 'status_label', None)
+        if lbl is None:
+            return
+        if self.running or getattr(self, '_manual_page_active', False):
+            self._ocr_warmup_active = False
+            return
+        t_val = max(1, int(total or 1))
+        s_val = max(0, int(step or 0))
+        if stage == 'done' or s_val >= t_val:
+            if getattr(self, '_ocr_warmup_active', False):
+                self._ocr_warmup_active = False
+                lbl.setText(tr('已停止'))
+        else:
+            self._ocr_warmup_active = True
+            bucket_total = max(1, t_val - 1)
+            if stage == 'load' or s_val <= 0:
+                lbl.setText(tr('首次显卡编译优化中...'))
+            else:
+                lbl.setText(
+                    tr(
+                        '首次显卡编译优化中 ({cur}/{tot})...',
+                        cur=min(s_val, bucket_total),
+                        tot=bucket_total,
+                    )
+                )
+
     def _preload_ocr(self):
+        if getattr(self, '_closing', False):
+            return
         if config.get('translation_mode', 'online') != 'local' and config.get('translation_source', 'ai') == 'ai':
             ai_cfg = config.get('ai') or {}
             warmup_ai_connection(ai_cfg.get('base_url', ''), ai_cfg.get('api_key', ''))
         if not config.get('ocr_warmup', True):
             return
+        self._ocr_warmup_gen = getattr(self, '_ocr_warmup_gen', 0) + 1
+        gen = self._ocr_warmup_gen
         try:
             import threading
+
+            def _emit_progress(step, total, stage):
+                if getattr(self, '_closing', False) or gen != getattr(self, '_ocr_warmup_gen', 0):
+                    return
+                try:
+                    self._ocr_warmup_progress.emit(int(step), int(total), str(stage))
+                except RuntimeError:
+                    pass
+
             def _warmup():
                 try:
                     from foxo.worker import warmup_ocr_engine
-                    warmup_ocr_engine()
+                    warmup_ocr_engine(progress_cb=_emit_progress)
                 except Exception as e:
                     print(f'[预热] OCR 预热完成: {e}')
+                finally:
+                    _emit_progress(7, 7, 'done')
+
             threading.Thread(target=_warmup, daemon=True).start()
         except Exception:
             pass
@@ -8313,6 +8484,7 @@ class SettingsWindow(QWidget):
         self.settings_panel.relaunch_admin_requested.connect(self._relaunch_as_admin)
         self.settings_panel.packs_changed.connect(self._refresh_game_pack_selector)
         self.settings_panel.recording_mode_changed.connect(self._on_recording_mode_changed)
+        self.settings_panel.ocr_warmup_requested.connect(self._preload_ocr)
         self.settings_panel.installEventFilter(self)
 
         self._page_stack.addWidget(self._home_page)

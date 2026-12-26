@@ -95,24 +95,18 @@
 - **半精度 GPU 6 桶定形推理 (`ocr_directml_fp16=True`)**：随包预置 `ch_PP-OCRv5_rec_mobile_fp16.onnx`（体积缩减约 `49%`，异常时自动回退 FP32；`ch_PP-OCRv5_det_mobile.onnx` 检测模型保持 FP32 确保小字检出率）。识别阶段按行宽分组进入 `6` 个预热定长桶（窄行 `8x` `320/512/640`、宽行 `4x` `896/1152/1536`）并复用预分配张量，配合日文模式 `cp932` CTC 解码过滤非日文简体误识字符、同行碎片合并与脏矩形跳过，大幅提升描边小字准确率并降低切屏延迟。
 - **智能路由与开箱内置 (`ocr_engine='auto'`)**：检测到 `DirectML` GPU（兼容 NVIDIA / AMD / Intel 独显与核显）与本地 PP-OCRv5 模型就绪时自动优先启用 RapidOCR GPU（`enable_mem_pattern=False` + 线程安全推理，保留 v4 回退）；未就绪时自动回退零显存占用的 Windows 原生 WinRT OCR（支持大图条带防漏检）或 CPU RapidOCR。`Foxo-Setup.exe` 安装包已完整内置模型与词典，无需额外下载即可直接运行；源码用户也可在 **设置 -> 性能** 一键拉取至 `models/ocr/`。
 
-#### 可选日服 UI 识别模型与数字词条模板
+#### 日服 UI 识别模型（PC DirectML 默认 V6 FP16）与数字词条模板
 
-- **内置一键下载与校验（Windows）**：在 **设置 -> 性能 -> RapidOCR 日文识别** 可按需切换为可选日服 UI 专项识别模型（`PP-OCRv6 medium` 或 `PP-OCRv5 server`，源自 [ExpGiftia/Foxo v0.4.0](https://github.com/ExpGiftia/Foxo/releases/tag/v0.4.0)，基于 PaddleOCR Apache-2.0 导出的 ONNX 权重并对 4,932 条合成日文游戏菜单行微调 CTC 头）。未安装时可在设置页点击按钮于后台线程一键下载至 `models/ocr/`（支持多镜像自动回退、100 MB 大小上限、外层 ZIP 与内层 ONNX 双重 SHA-256 严格校验），仅在日语输入且开启日文增强时生效，缺失或校验失败自动回退默认模型。
-- **同口径基座准确率参考**（数据源：`PaddlePaddle/PaddleOCR` PP-OCRv6 官方 15 类内部基准，行级精确匹配；日服 UI 权重额外在 4,932 条合成日文游戏菜单行上微调 CTC 头，实机游戏内识别率未实测）：
+- **PC 端默认内置 `PP-OCRv6 medium FP16`（仅 DirectML GPU）**：Windows 端在开启 DirectML 显卡加速且源语言为日语时，默认直接使用随包内置的 `PP-OCRv6_medium_rec_ja_ui_fp16.onnx`（`36.6 MiB`，FP32 I/O + 保留内嵌字典，经 SHA-256 校验，基于 PaddleOCR Apache-2.0 导出的 ONNX 权重与 [ExpGiftia/Foxo v0.4.0](https://github.com/ExpGiftia/Foxo/releases/tag/v0.4.0) 4,932 条合成日文菜单行微调）。纯 CPU 模式或运行期检出非有限数值/加载异常时自动无感回退内置 `PP-OCRv5 mobile`；首次显卡编译优化约需 `30-50 秒`（设置页与主页同步展示实时编译进度条），缓存生成后二次启动仅需约 `1.9 秒`。Android 客户端保持内置轻量 `PP-OCRv5 mobile` 不变。
+- **可选按需下载模型（Windows）**：在 **设置 -> 性能 -> RapidOCR 日文识别** 可随时切换为内置轻量 `PP-OCRv5 mobile`，或一键后台下载可选 FP32 权重（`PP-OCRv6 medium FP32` 约 `67.4 MB` ZIP、`PP-OCRv5 server FP32` 约 `76.2 MB` ZIP，支持多镜像自动回退、100 MB 大小上限与外层 ZIP + 内层 ONNX 双重 SHA-256 校验）。
+- **实机实测对比**（测试环境：Windows 独显 DirectML + 纯 CPU 实测，`onnxruntime 1.24.4`，Foxo 生产管线 `ch_PP-OCRv5_det_mobile.onnx` + 6 桶推理 + `cp932` 过滤；60 行日文游戏 UI 测试集含 25 行常规 720p 菜单与 35 行 1080p 描边/复杂底图小字）：
 
-| 模型选项（基座） | 下载体积 | 15 类均分 | 日文 (JP) | 屏幕文本 (Screen) | 艺术字 (Artistic) |
-| :--- | :--- | ---: | ---: | ---: | ---: |
-| **默认模型（推荐）** (`PP-OCRv5_mobile_rec`) | 已内置（FP16 `~8.4 MB`） | `73.7%`（基线） | `75.8%`（基线） | `57.6%`（基线） | `54.0%`（基线） |
-| **PP-OCRv6 medium** (`PP-OCRv6_medium_rec` 日服微调) | `~67.4 MB` ZIP（FP32） | `83.2%` (`+9.5` 百分点) | `90.5%` (`+14.7` 百分点) | `82.5%` (`+24.9` 百分点) | `71.2%` (`+17.2` 百分点) |
-| **PP-OCRv5 server** (`PP-OCRv5_server_rec` 日服微调) | `~76.2 MB` ZIP（FP32） | `78.1%` (`+4.4` 百分点) | `73.7%` (`-2.1` 百分点，依赖微调) | `68.1%` (`+10.5` 百分点) | `64.0%` (`+10.0` 百分点) |
-
-- **同口径单模块推理耗时参考**（数据源：`PaddlePaddle/PaddleOCR` `text_recognition.en.md` §5.1，NVIDIA A100 40G + `onnxruntime-gpu 1.23.2` FP32 单样本；Windows DirectML FP16 vs FP32 耗时未实测，纯 CPU 下 medium/server 开销显著高于默认 Mobile）：
-
-| 基座模型 | ORT 单推理耗时 | ORT 端到端耗时 | 单推理耗时对比默认模型 |
-| :--- | ---: | ---: | :--- |
-| **PP-OCRv5_mobile_rec（默认推荐）** | `2.05 ms` | `4.91 ms` | 基线（Foxo 内置 DirectML FP16，速度最快、显存最低） |
-| **PP-OCRv6_medium_rec** | `2.28 ms` | `4.97 ms` | `+11.2%` 推理耗时（`+1.2%` 端到端）；纯 CPU/DirectML FP32 更重 |
-| **PP-OCRv5_server_rec** | `3.15 ms` | `5.98 ms` | `+53.7%` 推理耗时（`+21.8%` 端到端）；纯 CPU/DirectML 开销最大 |
+| 模型选项 | 模型体积 | 60 行日文 UI 规范整行率 (1-CER) | DirectML 实测整帧 720p / 1080p（对比 v5 mobile） | DirectML 实测显存（增量） | 首次冷编译 / 二次启动 | 纯 CPU 实测 25 行耗时 |
+| :--- | ---: | ---: | :--- | ---: | :--- | :--- |
+| **默认推荐：`V6 medium FP16`（仅 GPU）** | `36.6 MiB`（内置） | **93.3%** (`99.34%`, `+15.0` 百分点) | `341.6 ms` / `440.5 ms`（**+9.7% / +11.9%**） | `621.4 MiB`（`+59.3 MiB`） | `~46.2 s` / **`1.88 s`** | 自动回退 `v5 mobile` |
+| **`PP-OCRv5 mobile`（轻量极速）** | `8.0 MiB` FP16 / `15.9 MiB` CPU（内置） | `78.3%` (`97.53%`, 基线) | `311.3 ms` / `393.5 ms`（基线） | `562.1 MiB`（基线） | `~0.5 s` / **`1.72 s`** | `1.09 s`（`1.0x` 基线） |
+| **`V6 medium FP32`（按需下载）** | `73.1 MiB`（`~67.4 MB` ZIP） | **93.3%** (`99.34%`, 与 FP16 一致) | `351.5 ms` / `448.7 ms`（`+12.9% / +14.0%`） | `729.6 MiB`（`+167.5 MiB`） | `~38.5 s` / `1.93 s` | `11.75 s`（`10.8x` 慢） |
+| **`V5 server FP32`（按需下载）** | `80.7 MiB`（`~76.2 MB` ZIP） | `91.7%` (`99.01%`, `+13.3` 百分点) | `395.7 ms` / `501.1 ms`（`+27.1% / +27.3%`） | `976.2 MiB`（`+414.1 MiB`） | `~22.5 s` / `2.11 s` | `24.25 s`（`22.2x` 慢） |
 
 - **词库 `terms` 数值模板**：游戏词库包的 `terms` 支持带标签数字模板（例如 `"残り{0}回": "剩余{0}次"` 可将 `残り12回` 直接替换为 `剩余12次`）；同一占位符需对应一致数值，纯数字模板与多义歧义项自动跳过。
 

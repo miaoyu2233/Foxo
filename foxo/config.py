@@ -182,7 +182,7 @@ DEFAULT_CONFIG = {
     'ocr_engine': 'auto',               # OCR 引擎: 'auto' | 'winrt' | 'rapidocr'
     'use_directml': True,               # 启用 DirectML 显卡加速 RapidOCR（需 onnxruntime-directml）
     'ocr_directml_fp16': True,          # DirectML 优先加载 FP16 半精度 ONNX OCR 模型（不存在时回退 FP32）
-    'ocr_jp_ui_model': 'default',       # RapidOCR 日文识别模型: 'default' | 'ja_ui' | 'ja_server'
+    'ocr_jp_ui_model': 'default',       # RapidOCR 日文识别模型: 'default' | 'v5_mobile' | 'ja_ui' | 'ja_server'
     'ocr_rapid_jp_model': True,         # RapidOCR 优先使用 PP-OCRv5 日文增强识别模型（回退 v4 日文模型）
     'winrt_scale': 1.0,                 # WinRT 输入图像缩放倍率
     'ai_batch_max_items': 12,           # 非极速模式 AI 并发分片每批最大条数
@@ -291,7 +291,7 @@ def load_config():
                 if merged.get('animation_level') not in ('performance', 'balanced', 'comfort'):
                     merged['animation_level'] = 'comfort'
                 merged['ui_theme'] = 'soft_porcelain'
-                if merged.get('ocr_jp_ui_model') not in ('default', 'ja_ui', 'ja_server'):
+                if merged.get('ocr_jp_ui_model') not in ('default', 'v5_mobile', 'ja_ui', 'ja_server'):
                     merged['ocr_jp_ui_model'] = 'default'
                 merged['allow_screen_recording'] = bool(merged.get('allow_screen_recording', False))
                 try:

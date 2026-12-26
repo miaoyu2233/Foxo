@@ -703,15 +703,34 @@ _TRANSLATIONS = {
     '日文 PP-OCRv4 模型：已就绪': {'en': 'JP PP-OCRv4 Model: Ready'},
     'PP-OCRv5 日文增强模型：已就绪': {'en': 'PP-OCRv5 JP-Enhanced Model: Ready'},
     'RapidOCR 日文识别': {'en': 'RapidOCR Japanese Recognition'},
-    '默认模型（推荐）': {'en': 'Default Model (Recommended)'},
-    '内置 PP-OCRv5 mobile（支持 DirectML FP16，约 8.4 MB）：实时速度最快、显存最低。PaddleOCR 15类同口径基准：日文 75.8%、屏幕 57.6%、均分 73.7%；A100 ORT 单推理 2.05 ms。': {
-        'en': 'Bundled PP-OCRv5 mobile (DirectML FP16, ~8.4 MB): fastest real-time speed and lowest VRAM. PaddleOCR 15-cat benchmark: JP 75.8%, Screen 57.6%, Avg 73.7%; A100 ORT rec 2.05 ms.'
+    '默认推荐（V6 FP16 / CPU v5）': {'en': 'Default (V6 FP16 / CPU v5)'},
+    'PP-OCRv5 mobile（轻量极速）': {'en': 'PP-OCRv5 mobile (Lightweight)'},
+    'V6 medium FP32（按需下载）': {'en': 'V6 medium FP32 (Download)'},
+    'V5 server FP32（按需下载）': {'en': 'V5 server FP32 (Download)'},
+    '内置日服 UI 微调 V6 medium FP16（36.6 MB，仅显卡）：实测 60 行日文游戏 UI 规范整行率 93.3%（较 v5 mobile +15.0 百分点），DirectML 实测整帧约慢 9.7%～11.9%、显存仅增 59 MB；首次编译约 46 秒，二次启动约 1.9 秒。纯 CPU 或异常时自动回退内置 v5 mobile。': {
+        'en': 'Bundled JP UI V6 medium FP16 (36.6 MB, GPU only): 93.3% norm line accuracy on 60-line JP game UI (+15.0pp vs v5 mobile), +9.7%-11.9% full-frame latency and +59 MB VRAM in DirectML GPU benchmark; ~46s first-run compile, ~1.9s warm. Auto-falls back to v5 mobile on CPU or error.'
     },
-    '日服 UI 微调版（FP32，约 67.4 MB）：PaddleOCR 15类同口径基座较默认 日文 90.5%（+14.7 百分点）、屏幕 82.5%（+24.9 百分点）、均分 83.2%（+9.5 百分点）；A100 ORT 单推理耗时 +11.2%（2.28 vs 2.05 ms），纯 CPU/DirectML FP32 更重（DirectML 未实测）。': {
-        'en': 'JP UI fine-tuned (FP32, ~67.4 MB): PaddleOCR 15-cat base vs default: JP 90.5% (+14.7pp), Screen 82.5% (+24.9pp), Avg 83.2% (+9.5pp); A100 ORT rec latency +11.2% (2.28 vs 2.05 ms), heavier on CPU/DirectML FP32 (DirectML unmeasured).'
+    '内置 PP-OCRv5 mobile（DirectML FP16 8.0 MB / CPU FP32 15.9 MB）：速度最快、显存与冷启动最低（DirectML 实测显存 562 MB，首次预热 0.5 秒；60 行日文游戏 UI 78.3%）。适合低显存显卡或纯 CPU 环境。': {
+        'en': 'Bundled PP-OCRv5 mobile (8.0 MB DirectML FP16 / 15.9 MB CPU FP32): fastest speed, lowest VRAM and cold start (562 MB VRAM, 0.5s first warmup in DirectML GPU benchmark; 78.3% on 60-line JP game UI). Ideal for low-VRAM GPUs or CPU-only setups.'
     },
-    '日服 UI 微调版（FP32，约 76.2 MB）：PaddleOCR 15类同口径基座较默认 屏幕 68.1%（+10.5 百分点）、艺术字 64.0%（+10.0 百分点）、均分 78.1%（+4.4 百分点），基座日文 73.7%（-2.1 百分点，依赖 4,932 条日文菜单微调）；A100 ORT 单推理耗时 +53.7%（3.15 vs 2.05 ms），纯 CPU/DirectML 开销最大（DirectML 未实测）。': {
-        'en': 'JP UI fine-tuned (FP32, ~76.2 MB): PaddleOCR 15-cat base vs default: Screen 68.1% (+10.5pp), Artistic 64.0% (+10.0pp), Avg 78.1% (+4.4pp); base JP 73.7% (-2.1pp, relies on 4,932-line JP UI fine-tuning); A100 ORT rec latency +53.7% (3.15 vs 2.05 ms), heaviest on CPU/DirectML (DirectML unmeasured).'
+    '按需下载 V6 medium FP32（约 67.4 MB ZIP，SHA-256 校验）：实测精度与 V6 FP16 完全一致（93.3%），DirectML 实测整帧慢 12.9%～14.0%、显存增 168 MB；纯 CPU 实测慢 10.8 倍，不建议纯 CPU 使用。': {
+        'en': 'Optional V6 medium FP32 (~67.4 MB ZIP, SHA-256 verified): identical 93.3% accuracy to V6 FP16, +12.9%-14.0% full-frame latency and +168 MB VRAM in DirectML GPU benchmark; 10.8x slower in CPU benchmark (GPU recommended).'
+    },
+    '按需下载 V5 server FP32（约 76.2 MB ZIP，SHA-256 校验）：实测 60 行日文游戏 UI 91.7%（+13.3 百分点），DirectML 实测整帧慢 27.1%～27.3%、显存增 414 MB；纯 CPU 实测慢 22.2 倍，仅建议高显存独显对比使用。': {
+        'en': 'Optional V5 server FP32 (~76.2 MB ZIP, SHA-256 verified): 91.7% on 60-line JP game UI (+13.3pp), +27.1%-27.3% full-frame latency and +414 MB VRAM in DirectML GPU benchmark; 22.2x slower in CPU benchmark (high-VRAM GPU only).'
+    },
+    'PP-OCRv6 medium FP16（默认）已就绪': {'en': 'PP-OCRv6 medium FP16 (Default) Ready'},
+    'DirectML 已自动回退 PP-OCRv5 mobile': {'en': 'DirectML auto-fell back to PP-OCRv5 mobile'},
+    'CPU 模式': {'en': 'CPU Mode'},
+    '自动回退内置 PP-OCRv5 mobile': {'en': 'Auto-fallback to bundled PP-OCRv5 mobile'},
+    '预热编译中...': {'en': 'Compiling...'},
+    '首次显卡编译优化中...': {'en': 'Compiling GPU shaders...'},
+    '首次显卡编译优化中 ({cur}/{tot})...': {'en': 'Compiling GPU shaders ({cur}/{tot})...'},
+    '首次显卡编译优化中（加载模型，首次约 30-50 秒，二次启动约 1-2 秒）...': {
+        'en': 'Compiling GPU shaders (loading model, ~30-50s first run, ~1-2s subsequent)...'
+    },
+    '首次显卡编译优化中 ({cur}/{tot})，首次约 30-50 秒，二次启动约 1-2 秒...': {
+        'en': 'Compiling GPU shaders ({cur}/{tot}), ~30-50s first run, ~1-2s subsequent...'
     },
     '{name} 日服 UI 模型：已就绪（SHA-256 已校验）': {'en': '{name} JP UI Model: Ready (SHA-256 Verified)'},
     '{name} 已校验（仅日语且开启日文增强时生效）': {'en': '{name} Verified (Active for Japanese with JP enhancement enabled)'},

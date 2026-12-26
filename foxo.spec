@@ -43,12 +43,20 @@ if os.path.isdir(_skills_root):
             if _fname.endswith('.md'):
                 skill_files.append((os.path.join(_root, _fname), _rel_dir))
 
-# 收集预置 OCR 模型与词典（models/ocr/*.onnx, *.txt），使单文件 Foxo.exe 开箱即用无需二次下载
+# 收集预置 OCR 模型与词典（显式白名单，避免把可选下载的 FP32 日服模型误打进安装包）
+_BUNDLED_OCR_MODEL_WHITELIST = (
+    'ch_PP-OCRv5_det_mobile.onnx',
+    'ch_PP-OCRv5_rec_mobile.onnx',
+    'ch_PP-OCRv5_rec_mobile_fp16.onnx',
+    'ppocrv5_dict.txt',
+    'PP-OCRv6_medium_rec_ja_ui_fp16.onnx',
+)
 ocr_model_files = []
 _ocr_model_root = os.path.join(PROJ, 'models', 'ocr')
 _required_jp_onnx = os.path.join(_ocr_model_root, 'ch_PP-OCRv5_rec_mobile.onnx')
 _required_v5_det_onnx = os.path.join(_ocr_model_root, 'ch_PP-OCRv5_det_mobile.onnx')
 _required_jp_dict = os.path.join(_ocr_model_root, 'ppocrv5_dict.txt')
+_required_v6_fp16_onnx = os.path.join(_ocr_model_root, 'PP-OCRv6_medium_rec_ja_ui_fp16.onnx')
 if os.environ.get('FOXO_ALLOW_MISSING_OCR_MODEL') != '1':
     if not (os.path.isfile(_required_jp_onnx) and os.path.getsize(_required_jp_onnx) >= 1_000_000):
         raise FileNotFoundError(
@@ -65,17 +73,17 @@ if os.environ.get('FOXO_ALLOW_MISSING_OCR_MODEL') != '1':
             f'缺少预置 PP-OCRv5 识别词典: {_required_jp_dict}。'
             '请确保 ppocrv5_dict.txt 存在于 models/ocr/ 后再打包（或设置 FOXO_ALLOW_MISSING_OCR_MODEL=1 跳过检查）。'
         )
+    if not (os.path.isfile(_required_v6_fp16_onnx) and os.path.getsize(_required_v6_fp16_onnx) >= 1_000_000):
+        raise FileNotFoundError(
+            f'缺少预置 PP-OCRv6 medium FP16 日文识别模型或文件不完整: {_required_v6_fp16_onnx}。'
+            '请确保 PP-OCRv6_medium_rec_ja_ui_fp16.onnx 存在于 models/ocr/ 后再打包（或设置 FOXO_ALLOW_MISSING_OCR_MODEL=1 跳过检查）。'
+        )
 
 if os.path.isdir(_ocr_model_root):
     _ocr_rel_dir = os.path.join('models', 'ocr')
-    for _fname in sorted(os.listdir(_ocr_model_root)):
+    for _fname in _BUNDLED_OCR_MODEL_WHITELIST:
         _fpath = os.path.join(_ocr_model_root, _fname)
-        if not os.path.isfile(_fpath):
-            continue
-        _lower = _fname.lower()
-        if _lower.endswith('.tmp'):
-            continue
-        if _lower.endswith(('.onnx', '.txt')):
+        if os.path.isfile(_fpath):
             ocr_model_files.append((_fpath, _ocr_rel_dir))
 
 datas = [

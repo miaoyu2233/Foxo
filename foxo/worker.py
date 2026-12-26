@@ -1,5 +1,6 @@
 """后台翻译工作线程：多 OCR 后端（WinRT 原生 / RapidOCR）+ 真局部增量更新 + 原位底色采样"""
 
+import os
 import time
 import math
 import queue
@@ -136,9 +137,11 @@ except ImportError:
 
 try:
     from foxo.ocr_models import (
+        V6_FP16_MODEL_FILENAME,
         is_directml_available,
         invalidate_ocr_model_cache,
         get_jp_ui_model_path,
+        is_v6_fp16_model_ready,
         get_japan_rec_model_paths,
         is_japan_rec_model_ready,
         get_fp16_sibling_path,
@@ -146,14 +149,19 @@ try:
         get_v5_det_model_path,
     )
 except ImportError:
+    V6_FP16_MODEL_FILENAME = 'PP-OCRv6_medium_rec_ja_ui_fp16.onnx'
+
     def is_directml_available():
         return False
 
     def invalidate_ocr_model_cache():
         return None
 
-    def get_jp_ui_model_path():
+    def get_jp_ui_model_path(use_dml=None):
         return None
+
+    def is_v6_fp16_model_ready():
+        return False
 
     def get_japan_rec_model_paths():
         return None, None
@@ -664,11 +672,16 @@ class _BucketGroupedTextRec:
 _JA_CTC_EXTRA_ALLOWED_CHARS = frozenset('—•·～〜♥♡♦✦✧▶▷►▻▸◂◀◁')
 
 
+class _V6Fp16NonFiniteError(RuntimeError):
+    """DirectML 驱动下 PP-OCRv6 FP16 输出非有限值时触发自动熔断回退"""
+
+
 class _LangFilteredCTCDecode:
     """在 PP-OCRv5 多语大词表做日文识别时，屏蔽纯简体中文独有字与 emoji，防止 キボ -> キ术 / 偵察 -> 值察 等误识"""
 
-    def __init__(self, inner):
+    def __init__(self, inner, check_finite=False):
         self._inner = inner
+        self._check_finite = bool(check_finite)
         self._ja_invalid_mask = None
         chars = getattr(inner, 'character', None)
         if chars and len(chars) > 10000:
@@ -687,6 +700,10 @@ class _LangFilteredCTCDecode:
         return getattr(self._inner, name)
 
     def __call__(self, preds, return_word_box=False, **kwargs):
+        if (self._check_finite
+                and isinstance(preds, np.ndarray)
+                and not np.isfinite(preds).all()):
+            raise _V6Fp16NonFiniteError('PP-OCRv6 FP16 DirectML output contained NaN/Inf')
         if (self._ja_invalid_mask is not None
                 and config.get('src_lang', 'ja') == 'ja'
                 and isinstance(preds, np.ndarray)
@@ -713,12 +730,16 @@ class _LangFilteredCTCDecode:
 def _install_ja_ctc_filter(model):
     if model is None:
         return
+    check_finite = bool(getattr(model, '_foxo_is_v6_fp16', False))
     for attr_name in ('text_rec', 'text_recognizer'):
         rec_obj = getattr(model, attr_name, None)
         if rec_obj is not None and hasattr(rec_obj, 'postprocess_op'):
             op = rec_obj.postprocess_op
-            if op is not None and not isinstance(op, _LangFilteredCTCDecode):
-                rec_obj.postprocess_op = _LangFilteredCTCDecode(op)
+            if op is not None:
+                if isinstance(op, _LangFilteredCTCDecode):
+                    op._check_finite = check_finite
+                else:
+                    rec_obj.postprocess_op = _LangFilteredCTCDecode(op, check_finite=check_finite)
 
 
 def _install_dml_bucket_grouping(model, use_dml):
@@ -733,16 +754,52 @@ def _install_dml_bucket_grouping(model, use_dml):
 
 _bundled_v4_models_cache = None
 _ocr_probe_key = None
+_v6_fp16_runtime_disabled = False
 
 
-def reset_ocr_engine():
+def is_v6_fp16_runtime_fallback_active() -> bool:
+    """判断本会话是否因加载或非有限输出异常触发了 PP-OCRv6 FP16 熔断回退"""
+    return bool(_v6_fp16_runtime_disabled)
+
+
+def get_active_jp_rec_kind() -> str:
+    """返回当前生效的 RapidOCR 日文识别模型类型: 'v6_fp16' | 'v6_fp32' | 'v5_server' | 'v5_mobile'"""
+    if config.get('src_lang', 'ja') != 'ja' or not config.get('ocr_rapid_jp_model', True):
+        return 'v5_mobile'
+    sel_key = config.get('ocr_jp_ui_model', 'default')
+    if sel_key == 'v5_mobile':
+        return 'v5_mobile'
+    use_dml = bool(config.get('use_directml', True)) and is_directml_available()
+    if sel_key == 'default':
+        if use_dml and not _v6_fp16_runtime_disabled and get_jp_ui_model_path(use_dml=True):
+            return 'v6_fp16'
+        return 'v5_mobile'
+    if sel_key == 'ja_ui' and get_jp_ui_model_path(use_dml=use_dml):
+        return 'v6_fp32'
+    if sel_key == 'ja_server' and get_jp_ui_model_path(use_dml=use_dml):
+        return 'v5_server'
+    return 'v5_mobile'
+
+
+def _trip_v6_fp16_fallback(reason: str = ''):
+    global _v6_fp16_runtime_disabled
+    with _ocr_lock:
+        _v6_fp16_runtime_disabled = True
+        if reason:
+            print(f'[OCR] PP-OCRv6 FP16 运行时熔断回退至 PP-OCRv5 mobile: {reason}')
+        reset_ocr_engine(clear_v6_fp16_fallback=False)
+
+
+def reset_ocr_engine(clear_v6_fp16_fallback=True):
     """释放当前缓存的 RapidOCR 实例，使其按最新显卡/模型配置重建"""
-    global _bundled_v4_models_cache, _ocr_probe_key
+    global _bundled_v4_models_cache, _ocr_probe_key, _v6_fp16_runtime_disabled
     with _ocr_lock:
         _state.ocr_model = None
         _state.ocr_model_sig = None
         _bundled_v4_models_cache = None
         _ocr_probe_key = None
+        if clear_v6_fp16_fallback:
+            _v6_fp16_runtime_disabled = False
         invalidate_ocr_model_cache()
 
 
@@ -765,15 +822,22 @@ def _has_bundled_rapidocr_v4_models() -> bool:
 
 
 def _get_ocr():
-    global _ocr_probe_key
+    global _ocr_probe_key, _v6_fp16_runtime_disabled
     with _ocr_lock:
         _ensure_ort_patched()
         use_dml = bool(config.get('use_directml', True)) and is_directml_available()
         has_v4_default = _has_bundled_rapidocr_v4_models()
         use_jp = bool(config.get('ocr_rapid_jp_model', True)) or (not has_v4_default)
         use_fp16 = use_dml and bool(config.get('ocr_directml_fp16', True))
-        # 可选识别器可能随源语言、模型选择或校验结果改变。
-        ui_rec = get_jp_ui_model_path() if use_jp else None
+        # 可选识别器可能随源语言、模型选择、DirectML 状态或校验结果改变。
+        sel_key = config.get('ocr_jp_ui_model', 'default')
+        if use_jp and not (sel_key == 'default' and _v6_fp16_runtime_disabled):
+            try:
+                ui_rec = get_jp_ui_model_path(use_dml=use_dml)
+            except TypeError:
+                ui_rec = get_jp_ui_model_path()
+        else:
+            ui_rec = None
         probe_key = (use_dml, use_jp, use_fp16, has_v4_default, ui_rec)
         if _state.ocr_model is not None and _ocr_probe_key == probe_key:
             return _state.ocr_model
@@ -796,13 +860,20 @@ def _get_ocr():
                 rapid_kwargs['rec_model_path'] = effective_rec_onnx
                 if jp_dict:
                     rapid_kwargs['rec_keys_path'] = jp_dict
+            loaded_v6_fp16 = False
             try:
                 if ui_rec:
+                    is_bundled_v6_fp16 = (os.path.basename(str(ui_rec)) == V6_FP16_MODEL_FILENAME)
                     try:
                         ui_kwargs = dict(rapid_kwargs, rec_model_path=ui_rec)
                         ui_kwargs.pop('rec_keys_path', None)
                         _state.ocr_model = RapidOCR(**ui_kwargs)
+                        loaded_v6_fp16 = is_bundled_v6_fp16
                     except Exception as error:
+                        if is_bundled_v6_fp16:
+                            _v6_fp16_runtime_disabled = True
+                            probe_key = (use_dml, use_jp, use_fp16, has_v4_default, None)
+                            sig = (use_dml, effective_rec_onnx, jp_dict, effective_det_onnx, None)
                         print(f'[OCR] 日服 UI 模型加载失败，回退标准模型: {error}')
                         _state.ocr_model = RapidOCR(**rapid_kwargs)
                 else:
@@ -832,6 +903,10 @@ def _get_ocr():
                 else:
                     raise
             model = _state.ocr_model
+            try:
+                model._foxo_is_v6_fp16 = loaded_v6_fp16
+            except Exception:
+                pass
             for attr in ('use_cls', 'use_angle_cls'):
                 try:
                     setattr(model, attr, False)
@@ -851,8 +926,22 @@ def _get_ocr():
         return _state.ocr_model
 
 
-def warmup_ocr_engine():
-    """预热 OCR 引擎与 DirectML 常用张量形状，避免首帧及切屏触发 DX12 着色器编译停顿"""
+def warmup_ocr_engine(progress_cb=None):
+    """预热 OCR 引擎与 DirectML 常用张量形状，避免首帧及切屏触发 DX12 着色器编译停顿
+
+    Args:
+        progress_cb: 可选回调 progress_cb(step: int, total: int, stage: str)，
+                     total 固定为 7（load + 6 个 DirectML 分桶），完成后触发 (7, 7, 'done')。
+    """
+    total_steps = 1 + len(_DML_REC_NARROW_BUCKETS) + len(_DML_REC_WIDE_BUCKETS)
+
+    def _emit_progress(step, stage):
+        if progress_cb is not None:
+            try:
+                progress_cb(int(step), int(total_steps), str(stage))
+            except Exception:
+                pass
+
     src_lang = config.get('src_lang', 'ja')
     if _should_use_winrt(src_lang):
         return False
@@ -863,15 +952,36 @@ def warmup_ocr_engine():
     h_target = max(360, int(round(w_target * 9.0 / 16.0)))
     dummy = np.zeros((h_target, w_target, 3), dtype=np.uint8)
     ocr_kwargs = _ocr_kwargs('fullscreen')
+
     with _ocr_lock:
-        ocr = _get_ocr()
-        ocr(dummy, use_cls=False, **ocr_kwargs)
-        rec_sess = getattr(getattr(ocr, 'text_rec', None), 'session', None)
-        if use_dml and rec_sess is not None and getattr(rec_sess, 'active_provider', '') == 'DmlExecutionProvider':
-            for bw in _DML_REC_NARROW_BUCKETS:
-                rec_sess(np.zeros((_DML_REC_NARROW_BATCH, 3, 48, bw), dtype=np.float32))
-            for bw in _DML_REC_WIDE_BUCKETS:
-                rec_sess(np.zeros((_DML_REC_WIDE_BATCH, 3, 48, bw), dtype=np.float32))
+        for _attempt in range(2):
+            _emit_progress(0, 'load')
+            ocr = _get_ocr()
+            is_v6_fp16 = bool(getattr(ocr, '_foxo_is_v6_fp16', False))
+            try:
+                ocr(dummy, use_cls=False, **ocr_kwargs)
+                rec_sess = getattr(getattr(ocr, 'text_rec', None), 'session', None)
+                if use_dml and rec_sess is not None and getattr(rec_sess, 'active_provider', '') == 'DmlExecutionProvider':
+                    step = 0
+                    for bw in _DML_REC_NARROW_BUCKETS:
+                        out = rec_sess(np.zeros((_DML_REC_NARROW_BATCH, 3, 48, bw), dtype=np.float32))
+                        if is_v6_fp16 and out and isinstance(out[0], np.ndarray) and not np.isfinite(out[0]).all():
+                            raise _V6Fp16NonFiniteError(f'non-finite warmup output at bucket {bw}')
+                        step += 1
+                        _emit_progress(step, f'bucket_{bw}')
+                    for bw in _DML_REC_WIDE_BUCKETS:
+                        out = rec_sess(np.zeros((_DML_REC_WIDE_BATCH, 3, 48, bw), dtype=np.float32))
+                        if is_v6_fp16 and out and isinstance(out[0], np.ndarray) and not np.isfinite(out[0]).all():
+                            raise _V6Fp16NonFiniteError(f'non-finite warmup output at bucket {bw}')
+                        step += 1
+                        _emit_progress(step, f'bucket_{bw}')
+                _emit_progress(total_steps, 'done')
+                return True
+            except _V6Fp16NonFiniteError as exc:
+                if _attempt == 0 and is_v6_fp16:
+                    _trip_v6_fp16_fallback(str(exc))
+                    continue
+                raise
     return True
 
 
@@ -884,9 +994,13 @@ def _should_use_winrt(src_lang):
         if (src_lang == 'ja'
                 and config.get('use_directml', True)
                 and config.get('ocr_rapid_jp_model', True)
-                and is_directml_available()
-                and (is_japan_rec_model_ready() or get_jp_ui_model_path())):
-            return False
+                and is_directml_available()):
+            try:
+                has_ui_rec = bool(get_jp_ui_model_path(use_dml=True))
+            except TypeError:
+                has_ui_rec = bool(get_jp_ui_model_path())
+            if is_japan_rec_model_ready() or has_ui_rec:
+                return False
     if not _HAS_WINRT_OCR or _winrt_ocr is None:
         return False
     if engine_pref == 'winrt':
@@ -1253,6 +1367,8 @@ def _run_rapidocr_full_with_split(ocr_model, full_img, ocr_img, ocr_kwargs, scal
             float(ocr_model.text_score), src_lang=src_lang,
         )
         return expanded, 1.0
+    except _V6Fp16NonFiniteError:
+        raise
     except Exception:
         return None
 
@@ -1405,6 +1521,8 @@ def _run_rapidocr_dml_box_reuse(
                         [[box.tolist(), *res] for box, res in zip(filtered_boxes, filtered_rec)]
                     )
         return reused_results
+    except _V6Fp16NonFiniteError:
+        raise
     except Exception:
         return None
 
@@ -1421,16 +1539,9 @@ def _run_ocr_on_image(img, src_lang, mode, use_multi_scale=False, dirty_rects=No
         if winrt_res is not None:
             return winrt_res, w_scale
 
-    # RapidOCR（支持 DirectML 显卡加速与日文专用轻量模型）
-    ocr_model = _get_ocr()
+    # RapidOCR（支持 DirectML 显卡加速与日文专用轻量模型，含 V6 FP16 非有限输出熔断回退）
     ocr_kwargs = _ocr_kwargs(mode)
     gpu_active = bool(config.get('use_directml', True)) and is_directml_available()
-
-    if use_multi_scale and _HAS_ADV_OCR and not gpu_active:
-        detect_w = config.get('multi_scale_detect_width', 640)
-        with _ocr_lock:
-            ms_results = multi_scale_ocr(ocr_model, img, ocr_kwargs, detect_width=detect_w)
-        return [(box, text, conf) for box, text, conf in ms_results], 1.0
 
     max_width = _ocr_max_width(mode)
     if gpu_active and mode in ('fullscreen', 'window'):
@@ -1445,24 +1556,40 @@ def _run_ocr_on_image(img, src_lang, mode, use_multi_scale=False, dirty_rects=No
         ocr_img = img
     if not ocr_img.flags['C_CONTIGUOUS']:
         ocr_img = np.ascontiguousarray(ocr_img)
-    with _ocr_lock:
-        if gpu_active and dirty_rects and prev_ocr_results:
-            total_area = max(1, h_img * w_img)
-            dirty_area = sum(r[2] * r[3] for r in dirty_rects)
-            if dirty_area < total_area * 0.85:
-                reused = _run_rapidocr_dml_box_reuse(
-                    ocr_model, ocr_img, ocr_kwargs, scale, dirty_rects, prev_ocr_results,
-                    full_img=img, src_lang=src_lang,
+
+    for _attempt in range(2):
+        ocr_model = _get_ocr()
+        try:
+            if use_multi_scale and _HAS_ADV_OCR and not gpu_active:
+                detect_w = config.get('multi_scale_detect_width', 640)
+                with _ocr_lock:
+                    ms_results = multi_scale_ocr(ocr_model, img, ocr_kwargs, detect_width=detect_w)
+                return [(box, text, conf) for box, text, conf in ms_results], 1.0
+
+            with _ocr_lock:
+                if gpu_active and dirty_rects and prev_ocr_results:
+                    total_area = max(1, h_img * w_img)
+                    dirty_area = sum(r[2] * r[3] for r in dirty_rects)
+                    if dirty_area < total_area * 0.85:
+                        reused = _run_rapidocr_dml_box_reuse(
+                            ocr_model, ocr_img, ocr_kwargs, scale, dirty_rects, prev_ocr_results,
+                            full_img=img, src_lang=src_lang,
+                        )
+                        if reused is not None:
+                            return reused, scale
+                split_res = _run_rapidocr_full_with_split(
+                    ocr_model, img, ocr_img, ocr_kwargs, scale, src_lang=src_lang
                 )
-                if reused is not None:
-                    return reused, scale
-        split_res = _run_rapidocr_full_with_split(
-            ocr_model, img, ocr_img, ocr_kwargs, scale, src_lang=src_lang
-        )
-        if split_res is not None:
-            return split_res
-        result, _ = ocr_model(ocr_img, use_cls=False, **ocr_kwargs)
-    return (result or []), scale
+                if split_res is not None:
+                    return split_res
+                result, _ = ocr_model(ocr_img, use_cls=False, **ocr_kwargs)
+            return (result or []), scale
+        except _V6Fp16NonFiniteError as exc:
+            if _attempt == 0:
+                _trip_v6_fp16_fallback(str(exc))
+                continue
+            raise
+    return [], scale
 
 
 def _ocr_kwargs(mode='fullscreen'):

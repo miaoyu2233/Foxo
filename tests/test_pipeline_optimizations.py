@@ -301,7 +301,11 @@ class TestRound2PipelineOptimizations(unittest.TestCase):
         with open(spec_path, 'r', encoding='utf-8') as f:
             spec_text = f.read()
         self.assertIn('rapidfuzz', spec_text)
-        self.assertIn("'.onnx'", spec_text)
+        self.assertIn('ch_PP-OCRv5_rec_mobile_fp16.onnx', spec_text)
+        self.assertIn('PP-OCRv6_medium_rec_ja_ui_fp16.onnx', spec_text)
+        self.assertIn('_BUNDLED_OCR_MODEL_WHITELIST', spec_text)
+        self.assertNotIn('PP-OCRv6_medium_rec_ja_ui.onnx', spec_text)
+        self.assertNotIn('PP-OCRv5_server_rec_ja_ui.onnx', spec_text)
 
     def test_reset_dedup_state_preserves_ocr_session_and_bumps_epoch(self):
         from foxo import worker as worker_mod

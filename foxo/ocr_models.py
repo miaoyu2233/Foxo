@@ -104,6 +104,10 @@ def get_v5_det_model_path():
 # 可选日服 UI 识别模型自带字符表，不使用 Mobile 词典或同目录中未经校验的 FP16 副本。
 JP_UI_MODEL_MAX_BYTES = 100 * 1024 * 1024
 
+# 随 PC 端预置的 DirectML 专用 PP-OCRv6 medium FP16 日文 UI 识别模型（CPU 或异常自动回退 PP-OCRv5 mobile）
+V6_FP16_MODEL_FILENAME = 'PP-OCRv6_medium_rec_ja_ui_fp16.onnx'
+V6_FP16_MODEL_SHA256 = '7108913db946e1a2774cedce42cdae2efa991f8dcbafaf5f9f59b30d458e6e61'
+
 JP_UI_MODELS = {
     'ja_ui': (
         'PP-OCRv6_medium_rec_ja_ui.onnx',
@@ -159,6 +163,25 @@ def _model_digest(path, mtime_ns, size):
     return digest.hexdigest()
 
 
+def get_bundled_v6_fp16_model_path():
+    """查找并校验随包预置的 DirectML 专用 PP-OCRv6 medium FP16 日文识别模型"""
+    for folder in _iter_ocr_model_dirs():
+        path = os.path.join(folder, V6_FP16_MODEL_FILENAME)
+        try:
+            stat = os.stat(path)
+            if (stat.st_size < JP_UI_MODEL_MAX_BYTES
+                    and _model_digest(path, stat.st_mtime_ns, stat.st_size) == V6_FP16_MODEL_SHA256):
+                return path
+        except OSError:
+            continue
+    return None
+
+
+def is_v6_fp16_model_ready() -> bool:
+    """判断随包预置的 PP-OCRv6 medium FP16 模型是否已就绪且通过 SHA-256 校验"""
+    return get_bundled_v6_fp16_model_path() is not None
+
+
 def find_verified_jp_ui_model(model_key: str):
     """查找并校验指定日服 UI 模型文件（不依赖当前源语言开关），通过返回路径否则返回 None"""
     if not isinstance(model_key, str) or model_key not in JP_UI_MODELS:
@@ -181,14 +204,24 @@ def is_jp_ui_model_downloaded(model_key: str) -> bool:
     return find_verified_jp_ui_model(model_key) is not None
 
 
-def get_jp_ui_model_path():
+def get_jp_ui_model_path(use_dml=None):
+    """按当前配置解析生效的日服 UI 识别模型路径，未命中或回退 PP-OCRv5 mobile 时返回 None"""
     cfg = _config_mod.config
-    key = cfg.get('ocr_jp_ui_model')
-    if (not isinstance(key, str) or key not in JP_UI_MODELS
-            or cfg.get('src_lang', 'ja') != 'ja'
-            or not cfg.get('ocr_rapid_jp_model', True)):
+    if cfg.get('src_lang', 'ja') != 'ja' or not cfg.get('ocr_rapid_jp_model', True):
         return None
-    return find_verified_jp_ui_model(key)
+    key = cfg.get('ocr_jp_ui_model', 'default')
+    if not isinstance(key, str) or key == 'v5_mobile':
+        return None
+    if key == 'default':
+        dml_active = (
+            bool(cfg.get('use_directml', True)) and is_directml_available()
+            if use_dml is None
+            else bool(use_dml)
+        )
+        return get_bundled_v6_fp16_model_path() if dml_active else None
+    if key in JP_UI_MODELS:
+        return find_verified_jp_ui_model(key)
+    return None
 
 
 def get_japan_rec_model_paths():
