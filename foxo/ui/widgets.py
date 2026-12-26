@@ -5924,6 +5924,329 @@ class GamePackDropdownButton(QAbstractButton):
         p.end()
 
 
+class _SrcLangDropdownPopup(QWidget):
+    """顶栏识别语言选择下拉浮层（与当前游戏下拉同款浅暖杏圆角扁平卡 + 60fps 淡入）"""
+
+    lang_selected = Signal(str)
+    closed = Signal()
+
+    SHADOW_MARGIN = 8
+    BORDER_RADIUS = 13
+    POPUP_WIDTH = 224
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowFlags(
+            Qt.Popup | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint
+        )
+        self.setAttribute(Qt.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WA_NoSystemBackground, True)
+        self.setAttribute(Qt.WA_OpaquePaintEvent, False)
+        self.setFixedWidth(self.POPUP_WIDTH + self.SHADOW_MARGIN * 2)
+
+        self._rows = []
+
+        m = self.SHADOW_MARGIN
+        root = QVBoxLayout(self)
+        root.setContentsMargins(m + 8, m + 8, m + 8, m + 8)
+        root.setSpacing(6)
+
+        from foxo.i18n import tr
+        hdr = QLabel(tr('选择识别语言'))
+        hdr.setFont(ui_font(8.6, QFont.Bold))
+        hdr.setStyleSheet('color: #8A827C; background: transparent; padding: 2px 6px;')
+        root.addWidget(hdr)
+        self._hdr_lbl = hdr
+
+        self._list_container = QWidget(self)
+        self._list_container.setStyleSheet('background: transparent;')
+        self._list_lay = QVBoxLayout(self._list_container)
+        self._list_lay.setContentsMargins(0, 0, 0, 0)
+        self._list_lay.setSpacing(3)
+        root.addWidget(self._list_container)
+        apply_theme_to_widget_tree(self)
+
+    def populate(self, active_lang: str):
+        from foxo.i18n import tr
+        self._hdr_lbl.setText(tr('选择识别语言'))
+        self._rows.clear()
+        while self._list_lay.count():
+            item = self._list_lay.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.setParent(None)
+                w.deleteLater()
+
+        cur = 'ko' if str(active_lang or '').strip().lower() == 'ko' else 'ja'
+        for code, title, sub in (
+            ('ja', tr('日语 JA'), tr('日语 -> 简体中文')),
+            ('ko', tr('韩语 KO'), tr('韩语 -> 简体中文')),
+        ):
+            row = _GamePackMenuRow(code, title, sub, selected=(code == cur), parent=self._list_container)
+            row.clicked.connect(lambda _checked=False, target=code: self._on_pick(target))
+            self._list_lay.addWidget(row)
+            self._rows.append(row)
+
+        self.adjustSize()
+
+    def _on_pick(self, lang_code: str):
+        self.hide()
+        self.lang_selected.emit(lang_code)
+
+    def hideEvent(self, event):
+        super().hideEvent(event)
+        self.closed.emit()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setCompositionMode(QPainter.CompositionMode_Clear)
+        p.fillRect(self.rect(), QBrush(QColor(0, 0, 0, 0)))
+        p.setCompositionMode(QPainter.CompositionMode_SourceOver)
+
+        m = self.SHADOW_MARGIN
+        card = QRectF(m, m, self.width() - 2 * m, self.height() - 2 * m)
+
+        for i, alpha in ((3, 10), (2, 16), (1, 22)):
+            sr = card.adjusted(-i, -i + 1.5, i, i + 2.5)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QBrush(QColor(45, 32, 24, alpha)))
+            p.drawRoundedRect(sr, self.BORDER_RADIUS + i, self.BORDER_RADIUS + i)
+
+        p.setBrush(QBrush(tcol('#FDF8F5')))
+        p.setPen(QPen(tcol('#DECBC2'), 1.0))
+        p.drawRoundedRect(card.adjusted(0.5, 0.5, -0.5, -0.5), self.BORDER_RADIUS, self.BORDER_RADIUS)
+        p.end()
+
+
+class SrcLangDropdownButton(QAbstractButton):
+    """顶栏识别语言切换胶囊按钮（与 GamePackDropdownButton 统一高度、浅暖杏配色与 60fps 展开动效）"""
+
+    lang_selected = Signal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._lang = 'ja'
+        self._src_label = ''
+        self._dest_label = ''
+        self._hover = 0.0
+        self._arrow_rot = 0.0
+        self._popup_open = False
+        self._popup = None
+
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFont(ui_font(9.0, QFont.Bold))
+        self.setFixedHeight(30)
+        self.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+
+        self._hover_anim = QPropertyAnimation(self, b'hoverProgress', self)
+        self._hover_anim.setDuration(150)
+        self._hover_anim.setEasingCurve(make_ease_out())
+
+        self._arrow_anim = QPropertyAnimation(self, b'arrowRotation', self)
+        self._arrow_anim.setDuration(180)
+        self._arrow_anim.setEasingCurve(make_ease_out())
+
+        self.clicked.connect(self.toggle_popup)
+        self.refresh_text()
+
+    def getHoverProgress(self) -> float:
+        return self._hover
+
+    def setHoverProgress(self, v: float):
+        self._hover = float(v)
+        self.update()
+
+    hoverProgress = Property(float, getHoverProgress, setHoverProgress)
+
+    def getArrowRotation(self) -> float:
+        return self._arrow_rot
+
+    def setArrowRotation(self, v: float):
+        self._arrow_rot = float(v)
+        self.update()
+
+    arrowRotation = Property(float, getArrowRotation, setArrowRotation)
+
+    def current_lang(self) -> str:
+        return self._lang
+
+    def set_current_lang(self, lang_key: str):
+        norm = 'ko' if str(lang_key or '').strip().lower() == 'ko' else 'ja'
+        self._lang = norm
+        self.refresh_text()
+
+    def refresh_text(self):
+        from foxo.i18n import tr
+        self._src_label = tr('韩语 KO') if self._lang == 'ko' else tr('日语 JA')
+        self._dest_label = tr('简体中文 ZH')
+        self.setFixedWidth(self.sizeHint().width())
+        self.updateGeometry()
+        self.update()
+
+    def src_label(self) -> str:
+        return self._src_label
+
+    def text(self) -> str:
+        return f'{self._src_label} → {self._dest_label}'
+
+    def sizeHint(self) -> QSize:
+        fm = self.fontMetrics()
+        src_w = fm.horizontalAdvance(self._src_label)
+        arr_w = ui_font(9.8, QFont.Bold)
+        from PySide6.QtGui import QFontMetrics
+        arrow_px = QFontMetrics(arr_w).horizontalAdvance('→')
+        dest_w = fm.horizontalAdvance(self._dest_label)
+        # 左内边距 11 + 词间 6*2 + 右侧箭头区 24
+        w = max(136, src_w + arrow_px + dest_w + 48)
+        return QSize(w, 30)
+
+    def minimumSizeHint(self) -> QSize:
+        return self.sizeHint()
+
+    def _animate_hover(self, target: float):
+        prof = current_motion_profile()
+        if is_headless_or_hidden(self) or prof.hover_ms <= 0:
+            self._hover_anim.stop()
+            self._hover = target
+            self.update()
+            return
+        self._hover_anim.stop()
+        self._hover_anim.setDuration(prof.hover_ms)
+        self._hover_anim.setStartValue(self._hover)
+        self._hover_anim.setEndValue(target)
+        self._hover_anim.start()
+
+    def _animate_arrow(self, deg: float):
+        prof = current_motion_profile()
+        if is_headless_or_hidden(self) or prof.selection_ms <= 0:
+            self._arrow_anim.stop()
+            self._arrow_rot = deg
+            self.update()
+            return
+        self._arrow_anim.stop()
+        self._arrow_anim.setDuration(prof.selection_ms)
+        self._arrow_anim.setStartValue(self._arrow_rot)
+        self._arrow_anim.setEndValue(deg)
+        self._arrow_anim.start()
+
+    def enterEvent(self, event):
+        super().enterEvent(event)
+        self._animate_hover(1.0)
+
+    def leaveEvent(self, event):
+        super().leaveEvent(event)
+        self._animate_hover(0.0)
+
+    def toggle_popup(self):
+        if self._popup_open and self._popup is not None and self._popup.isVisible():
+            self.close_popup()
+        else:
+            self.open_popup()
+
+    def open_popup(self):
+        if self._popup is None:
+            self._popup = _SrcLangDropdownPopup(None)
+            self._popup.lang_selected.connect(self._on_popup_lang_selected)
+            self._popup.closed.connect(self._on_popup_closed)
+
+        self._popup.populate(self._lang)
+        if is_headless_or_hidden(self):
+            self._popup.setAttribute(Qt.WA_DontShowOnScreen, True)
+
+        gpos = self.mapToGlobal(QPoint(0, self.height()))
+        m = self._popup.SHADOW_MARGIN
+        px = gpos.x() - m
+        py = gpos.y() - m + 4
+        screen = self.screen() or QApplication.primaryScreen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            px = max(avail.left() - m + 6, min(px, avail.right() - self._popup.width() + m - 6))
+            if py + self._popup.height() - m > avail.bottom() - 6:
+                py = self.mapToGlobal(QPoint(0, 0)).y() - self._popup.height() + m - 4
+        self._popup.move(px, py)
+        self._popup_open = True
+        self._animate_arrow(180.0)
+        self._popup.show()
+        animate_popup_fade_in(self._popup)
+        self.update()
+
+    def close_popup(self):
+        if self._popup is not None and self._popup.isVisible():
+            self._popup.hide()
+        self._popup_open = False
+        self._animate_arrow(0.0)
+        self.update()
+
+    def _on_popup_closed(self):
+        self._popup_open = False
+        self._animate_arrow(0.0)
+        self.update()
+
+    def _on_popup_lang_selected(self, lang_code: str):
+        self.set_current_lang(lang_code)
+        self.lang_selected.emit(self._lang)
+
+    def paintEvent(self, event):
+        from PySide6.QtGui import QFontMetrics
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setRenderHint(QPainter.TextAntialiasing, True)
+        r = QRectF(self.rect()).adjusted(0.75, 0.75, -0.75, -0.75)
+
+        if self._popup_open:
+            bg = tcol('#FDF8F5')
+            border = QColor('#FF9500')
+            bw = 1.25
+        else:
+            bg = _lerp_color(tcol('#F9ECE6'), tcol('#F3E3DC'), self._hover)
+            border = _lerp_color(tcol('#EADAD3'), tcol('#DECBC2'), self._hover)
+            bw = 1.0
+
+        p.setBrush(QBrush(bg))
+        p.setPen(QPen(border, bw))
+        p.drawRoundedRect(r, 9.0, 9.0)
+
+        label_font = self.font()
+        arrow_font = ui_font(9.8, QFont.Bold)
+        fm_lbl = QFontMetrics(label_font)
+        fm_arr = QFontMetrics(arrow_font)
+
+        src_w = fm_lbl.horizontalAdvance(self._src_label)
+        arr_w = fm_arr.horizontalAdvance('→')
+        dest_w = fm_lbl.horizontalAdvance(self._dest_label)
+
+        x = int(r.left() + 11)
+        y = int(r.top())
+        h = int(r.height())
+
+        p.setFont(label_font)
+        p.setPen(QColor('#1D1D1F'))
+        p.drawText(QRect(x, y, src_w + 2, h), Qt.AlignLeft | Qt.AlignVCenter, self._src_label)
+        x += src_w + 6
+
+        p.setFont(arrow_font)
+        p.setPen(QColor('#C46A00'))
+        p.drawText(QRect(x, y, arr_w + 2, h), Qt.AlignLeft | Qt.AlignVCenter, '→')
+        x += arr_w + 6
+
+        p.setFont(label_font)
+        p.setPen(QColor('#1D1D1F'))
+        p.drawText(QRect(x, y, dest_w + 2, h), Qt.AlignLeft | Qt.AlignVCenter, self._dest_label)
+
+        # 右侧旋转下拉箭头（与 GamePackDropdownButton 完全一致）
+        cx = r.right() - 12.5
+        cy = r.center().y()
+        p.save()
+        p.translate(cx, cy)
+        p.rotate(self._arrow_rot)
+        p.setPen(QPen(QColor('#57534E'), 1.5, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        p.drawLine(QPointF(-3.4, -1.6), QPointF(0.0, 1.8))
+        p.drawLine(QPointF(0.0, 1.8), QPointF(3.4, -1.6))
+        p.restore()
+        p.end()
+
+
 _TOAST_TONES = {
     'info': {
         'accent': '#FF9500',

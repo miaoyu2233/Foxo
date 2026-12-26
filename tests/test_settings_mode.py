@@ -224,6 +224,7 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
             '首次显卡编译优化中（加载模型，首次约 30-50 秒，二次启动约 1-2 秒）...',
             '首次显卡编译优化中 ({cur}/{tot})，首次约 30-50 秒，二次启动约 1-2 秒...',
             '识别语言',
+            '选择识别语言',
             '日语',
             '韩语',
             '韩语 KO',
@@ -858,16 +859,28 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
                 win.show()
                 self.app.processEvents()
 
+                from foxo.ui.widgets import is_window_drag_target
+
                 self.assertEqual(win.src_lang_seg.current_key(), 'ja')
-                self.assertEqual(win._top_src_lang_lbl.text(), tr('日语 JA'))
+                self.assertEqual(win._src_lang_pill.current_lang(), 'ja')
+                self.assertEqual(win._src_lang_pill.src_label(), tr('日语 JA'))
+                self.assertEqual(win._src_lang_pill.height(), win._game_pack_btn.height())
+                self.assertIsNotNone(win._src_lang_pill.parentWidget())
+                self.assertIs(win._src_lang_pill.parentWidget(), win._game_pack_btn.parentWidget())
+                pill_center = win._src_lang_pill.mapTo(win, win._src_lang_pill.rect().center())
+                self.assertFalse(is_window_drag_target(win, pill_center))
                 self.assertEqual(win._header_tagline_lbl.text(), tr('日语游戏实时原地翻译'))
                 self.assertEqual(
                     win._home_hotkey_descs['clipboard_translate'].text(),
                     tr('剪贴板翻译（中 -> 日）'),
                 )
 
-                # 切换至韩语：持久化 src_lang='ko'，绝不修改 active_game_pack，绝不清缓存
-                win.set_src_lang('ko', animate=False)
+                # 通过顶栏语言胶囊下拉选择切换至韩语：持久化 src_lang='ko'，绝不修改 active_game_pack，绝不清缓存
+                win._src_lang_pill.open_popup()
+                self.app.processEvents()
+                self.assertIsNotNone(win._src_lang_pill._popup)
+                self.assertEqual(len(win._src_lang_pill._popup._rows), 2)
+                win._src_lang_pill._popup._on_pick('ko')
                 self.app.processEvents()
                 self.assertEqual(config['src_lang'], 'ko')
                 self.assertEqual(config['active_game_pack'], 'azur_promilia')
@@ -876,7 +889,8 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
                 mock_reset_dedup.assert_called()
                 mock_preload.assert_called()
                 self.assertEqual(win.src_lang_seg.current_key(), 'ko')
-                self.assertEqual(win._top_src_lang_lbl.text(), tr('韩语 KO'))
+                self.assertEqual(win._src_lang_pill.current_lang(), 'ko')
+                self.assertEqual(win._src_lang_pill.src_label(), tr('韩语 KO'))
                 self.assertEqual(win._header_tagline_lbl.text(), tr('韩语游戏实时原地翻译'))
                 self.assertEqual(
                     win._home_hotkey_descs['clipboard_translate'].text(),
@@ -924,7 +938,8 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
                 self.app.processEvents()
                 self.assertEqual(config['src_lang'], 'ja')
                 self.assertEqual(config['active_game_pack'], 'azur_promilia')
-                self.assertEqual(win._top_src_lang_lbl.text(), tr('日语 JA'))
+                self.assertEqual(win._src_lang_pill.current_lang(), 'ja')
+                self.assertEqual(win._src_lang_pill.src_label(), tr('日语 JA'))
                 self.assertEqual(win._header_tagline_lbl.text(), tr('日语游戏实时原地翻译'))
                 sp._switch_tab('perf')
                 self.app.processEvents()

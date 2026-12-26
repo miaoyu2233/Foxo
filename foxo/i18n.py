@@ -114,6 +114,7 @@ _TRANSLATIONS = {
     '本地翻译': {'en': 'Local'},
     '翻译模式说明': {'en': 'Translation Mode'},
     '识别语言': {'en': 'Source Language'},
+    '选择识别语言': {'en': 'Select Source Language'},
     '日语': {'en': 'Japanese'},
     '韩语': {'en': 'Korean'},
     '源语言': {'en': 'Source Language'},

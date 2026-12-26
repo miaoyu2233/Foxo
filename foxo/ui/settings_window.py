@@ -362,6 +362,7 @@ from foxo.ui.widgets import (
     _RinoTopTabItem,
     SectionDivider,
     GamePackDropdownButton,
+    SrcLangDropdownButton,
     THEME,
     FOXO_INPUT_QSS,
     FOXO_TABLE_QSS,
@@ -8221,33 +8222,10 @@ class SettingsWindow(QWidget):
         self._top_tabs = RinoTopTabBar([('home', tr('主页')), ('settings', tr('设置'))], current_key='home')
         self._top_tabs.changed.connect(self._switch_main_page)
 
-        lang_bar = QFrame()
-        lang_bar.setObjectName('langBar')
-        lang_bar.setFixedHeight(28)
-        lang_bar.setStyleSheet('''
-            QFrame#langBar {
-                background: #F9ECE6;
-                border: 1px solid #EADAD3;
-                border-radius: 9px;
-            }
-        ''')
-        lang_row = QHBoxLayout(lang_bar)
-        lang_row.setContentsMargins(10, 0, 10, 0)
-        lang_row.setSpacing(6)
-        lbl_ja = QLabel(tr('韩语 KO') if init_src_lang == 'ko' else tr('日语 JA'))
-        lbl_ja.setFont(ui_font(9.0, QFont.Bold))
-        lbl_ja.setStyleSheet('color: #1D1D1F; background: transparent;')
-        self._top_src_lang_lbl = lbl_ja
-        arrow = QLabel('→')
-        arrow.setFont(ui_font(10.0, QFont.Bold))
-        arrow.setStyleSheet('color: #C46A00; background: transparent;')
-        lbl_zh = QLabel(tr('简体中文 ZH'))
-        lbl_zh.setFont(ui_font(9.0, QFont.Bold))
-        lbl_zh.setStyleSheet('color: #1D1D1F; background: transparent;')
-        lang_row.addWidget(lbl_ja)
-        lang_row.addWidget(arrow)
-        lang_row.addWidget(lbl_zh)
-        self._top_tabs.right_layout.addWidget(lang_bar)
+        self._src_lang_pill = SrcLangDropdownButton(self)
+        self._src_lang_pill.set_current_lang(init_src_lang)
+        self._src_lang_pill.lang_selected.connect(self.set_src_lang)
+        self._top_tabs.right_layout.addWidget(self._src_lang_pill)
 
         self._game_pack_btn = GamePackDropdownButton(self)
         self._game_pack_btn.pack_selected.connect(self._on_top_game_pack_selected)
@@ -8886,8 +8864,8 @@ class SettingsWindow(QWidget):
 
     def _refresh_top_src_lang_badge(self):
         is_ko = (str(getattr(self, '_src_lang', config.get('src_lang', 'ja')) or 'ja').strip().lower() == 'ko')
-        if hasattr(self, '_top_src_lang_lbl') and self._top_src_lang_lbl is not None:
-            self._top_src_lang_lbl.setText(tr('韩语 KO') if is_ko else tr('日语 JA'))
+        if hasattr(self, '_src_lang_pill') and self._src_lang_pill is not None:
+            self._src_lang_pill.set_current_lang('ko' if is_ko else 'ja')
         if hasattr(self, '_header_tagline_lbl') and self._header_tagline_lbl is not None:
             self._header_tagline_lbl.setText(
                 tr('韩语游戏实时原地翻译') if is_ko else tr('日语游戏实时原地翻译')
@@ -10173,6 +10151,13 @@ class SettingsWindow(QWidget):
         banner = getattr(self, '_ocr_compile_banner', None)
         if banner is not None:
             banner.stop_animations()
+        for btn_attr in ('_src_lang_pill', '_game_pack_btn'):
+            dd = getattr(self, btn_attr, None)
+            if dd is not None and hasattr(dd, 'close_popup'):
+                try:
+                    dd.close_popup()
+                except Exception:
+                    pass
         if hasattr(self, '_auto_update_timer') and self._auto_update_timer is not None:
             self._auto_update_timer.stop()
         if hasattr(self, 'settings_panel') and self.settings_panel is not None:
