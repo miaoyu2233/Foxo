@@ -724,6 +724,11 @@ _TRANSLATIONS = {
     'CPU 模式': {'en': 'CPU Mode'},
     '自动回退内置 PP-OCRv5 mobile': {'en': 'Auto-fallback to bundled PP-OCRv5 mobile'},
     '预热编译中...': {'en': 'Compiling...'},
+    '编译中...': {'en': 'Compiling...'},
+    '编译中 {pct}%': {'en': 'Compiling {pct}%'},
+    '正在加载显卡识别模型...': {'en': 'Loading GPU OCR model...'},
+    '显卡模型编译中 ({cur}/{tot} · {pct}%)': {'en': 'Compiling GPU model ({cur}/{tot} · {pct}%)'},
+    '首次约需半分钟，之后约 1–2 秒': {'en': 'First run ~30-50s, then ~1-2s'},
     '首次显卡编译优化中...': {'en': 'Compiling GPU shaders...'},
     '首次显卡编译优化中 ({cur}/{tot})...': {'en': 'Compiling GPU shaders ({cur}/{tot})...'},
     '首次显卡编译优化中（加载模型，首次约 30-50 秒，二次启动约 1-2 秒）...': {

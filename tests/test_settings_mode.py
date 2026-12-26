@@ -210,6 +210,11 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
             'CPU 模式',
             '自动回退内置 PP-OCRv5 mobile',
             '预热编译中...',
+            '编译中...',
+            '编译中 {pct}%',
+            '正在加载显卡识别模型...',
+            '显卡模型编译中 ({cur}/{tot} · {pct}%)',
+            '首次约需半分钟，之后约 1–2 秒',
             '首次显卡编译优化中...',
             '首次显卡编译优化中 ({cur}/{tot})...',
             '首次显卡编译优化中（加载模型，首次约 30-50 秒，二次启动约 1-2 秒）...',
@@ -584,7 +589,7 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
                 panel.set_ocr_warmup_progress(3, 7, 'bucket_640')
                 self.app.processEvents()
                 self.assertFalse(pbar.isHidden())
-                self.assertEqual(pbar.value(), 3)
+                self.assertAlmostEqual(pbar.progress_ratio(), 3.0 / 7.0, places=3)
                 self.assertIn('3/6', panel._ocr_model_status_label.text())
                 self.assertFalse(panel._ocr_model_btn.isEnabled())
                 panel.set_ocr_warmup_progress(7, 7, 'done')
@@ -746,17 +751,53 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
                 self.assertIsNone(win._last_frame_hash)
                 self.assertEqual(win._pending_change_frames, 0)
 
-                # 空闲时显卡编译预热信号应同步更新主页状态文本，完成后恢复「已停止」；运行中不覆盖翻译状态
+                # 编译期间顶部进度条可见、开始/单页翻译按钮置灰禁用且热键入口被拦截，完成后恢复可用
                 win.running = False
                 win._manual_page_active = False
-                win._on_ocr_warmup_progress(2, 7, 'bucket_512')
-                self.assertIn('2/6', win.status_label.text())
+                win._on_ocr_warmup_progress(0, 7, 'load')
+                self.app.processEvents()
+                self.assertTrue(win._ocr_compiling)
+                self.assertFalse(win._ocr_compile_banner.isHidden())
+                self.assertTrue(win._ocr_compile_banner.is_compiling())
+                self.assertEqual(win._ocr_compile_banner.percent_text(), '0%')
+                self.assertFalse(win.btn_toggle.isEnabled())
+                self.assertFalse(win.btn_manual_once.isEnabled())
+
+                with patch.object(win, 'start_translation') as mock_start, \
+                     patch.object(win, 'dispatch_worker') as mock_manual_dispatch:
+                    win.toggle_translation()
+                    win.trigger_manual_page_translation()
+                mock_start.assert_not_called()
+                mock_manual_dispatch.assert_not_called()
+
+                win._on_ocr_warmup_progress(3, 7, 'bucket_640')
+                self.app.processEvents()
+                self.assertIn('43%', win.status_label.text())
+                self.assertIn('3/6', win._ocr_compile_banner.title_text())
+                self.assertEqual(win._ocr_compile_banner.percent_text(), '43%')
+                self.assertFalse(win.btn_toggle.isEnabled())
+                self.assertFalse(win.btn_manual_once.isEnabled())
+
+                # 禁用态主按钮应绘制中性柔和灰，而非高亮暖橙 #FF9500
+                win.btn_toggle.resize(220, 46)
+                btn_img = win.btn_toggle.grab().toImage()
+                sample = btn_img.pixelColor(btn_img.width() // 2, 8)
+                self.assertLess(abs(sample.red() - sample.blue()), 25)
+                self.assertLess(sample.red() - sample.green(), 15)
+
                 win._on_ocr_warmup_progress(7, 7, 'done')
+                self.app.processEvents()
+                self.assertFalse(win._ocr_compiling)
+                self.assertTrue(win._ocr_compile_banner.isHidden())
+                self.assertTrue(win.btn_toggle.isEnabled())
+                self.assertTrue(win.btn_manual_once.isEnabled())
                 self.assertEqual(win.status_label.text(), tr('已停止'))
+
                 win.running = True
                 win.status_label.setText('翻译中')
                 win._on_ocr_warmup_progress(3, 7, 'bucket_640')
                 self.assertEqual(win.status_label.text(), '翻译中')
+                win._on_ocr_warmup_progress(7, 7, 'done')
         finally:
             config['frame_confirm_frames'] = orig_confirm
             if win is not None:

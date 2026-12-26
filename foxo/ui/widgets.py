@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 
 from foxo.ui.motion import (
     current_motion_profile,
+    get_motion_level,
     make_ease_out,
     make_return_ease,
     make_spring_ease,
@@ -1865,7 +1866,25 @@ class AnimatedPrimaryButton(QPushButton):
     def minimumSizeHint(self):
         return self.sizeHint()
 
+    def changeEvent(self, event):
+        if event.type() == QEvent.EnabledChange:
+            if not self.isEnabled():
+                self._hover_anim.stop()
+                self._sheen_anim.stop()
+                self._press_anim.stop()
+                self._hover_p = 0.0
+                self._press_p = 0.0
+                self._sheen_p = -0.35
+                self.setCursor(Qt.ArrowCursor)
+            else:
+                self.setCursor(Qt.PointingHandCursor)
+            self.update()
+        super().changeEvent(event)
+
     def enterEvent(self, event):
+        if not self.isEnabled():
+            super().enterEvent(event)
+            return
         profile = current_motion_profile()
         self._hover_anim.stop()
         self._hover_anim.setDuration(profile.hover_ms)
@@ -1928,10 +1947,10 @@ class AnimatedPrimaryButton(QPushButton):
         rect = QRectF(2.5, 2.5, w - 5.0, h - 5.0)
 
         if not self.isEnabled():
-            p.setPen(Qt.NoPen)
-            p.setBrush(QBrush(tcol('#EDE0D9')))
+            p.setBrush(QBrush(QColor('#E5DFDA')))
+            p.setPen(QPen(QColor('#D6CFC8'), 1.0))
             p.drawRoundedRect(rect, self._radius, self._radius)
-            p.setPen(QPen(tcol('#A69D96')))
+            p.setPen(QPen(QColor('#968D85')))
             p.setFont(self.font())
             p.drawText(rect, Qt.AlignCenter, self.text())
             p.restore()
@@ -2055,7 +2074,23 @@ class AnimatedSecondaryButton(QPushButton):
     def minimumSizeHint(self):
         return self.sizeHint()
 
+    def changeEvent(self, event):
+        if event.type() == QEvent.EnabledChange:
+            if not self.isEnabled():
+                self._hover_anim.stop()
+                self._press_anim.stop()
+                self._hover_p = 0.0
+                self._press_p = 0.0
+                self.setCursor(Qt.ArrowCursor)
+            else:
+                self.setCursor(Qt.PointingHandCursor)
+            self.update()
+        super().changeEvent(event)
+
     def enterEvent(self, event):
+        if not self.isEnabled():
+            super().enterEvent(event)
+            return
         profile = current_motion_profile()
         self._hover_anim.stop()
         self._hover_anim.setDuration(profile.hover_ms)
@@ -2104,10 +2139,10 @@ class AnimatedSecondaryButton(QPushButton):
         rect = QRectF(2.0, 2.0, max(1.0, w - 4.0), max(1.0, h - 4.0))
 
         if not self.isEnabled():
-            p.setBrush(QBrush(tcol('#F9ECE6')))
-            p.setPen(QPen(tcol('#EADAD3'), 1.0))
+            p.setBrush(QBrush(QColor('#EFECE8')))
+            p.setPen(QPen(QColor('#DDD6CE'), 1.0))
             p.drawRoundedRect(rect, self._radius, self._radius)
-            p.setPen(QPen(tcol('#A69D96')))
+            p.setPen(QPen(QColor('#A39A92')))
             p.setFont(self.font())
             p.drawText(rect, Qt.AlignCenter, self.text())
             p.end()
@@ -6423,4 +6458,321 @@ class FoxoToastPopup(QWidget):
                 p.setBrush(QBrush(tone_spec['progress']))
                 p.drawRoundedRect(fill_rect, 1.1, 1.1)
 
+        p.end()
+
+
+class SmoothPillProgressBar(QWidget):
+    """纯 QPainter 自绘浅暖杏胶囊进度条（平滑补间进度 + 温和光带扫描，零原生 QProgressBar）"""
+
+    def __init__(self, height: int = 6, parent=None):
+        super().__init__(parent)
+        self._bar_h = max(4, int(height))
+        self.setFixedHeight(self._bar_h)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self._value = 0.0
+        self._target = 0.0
+        self._active = False
+        self._shimmer_p = -0.35
+
+        self._val_anim = QVariantAnimation(self)
+        self._val_anim.setDuration(220)
+        self._val_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._val_anim.valueChanged.connect(self._on_val_tick)
+
+        self._shimmer_anim = QVariantAnimation(self)
+        self._shimmer_anim.setStartValue(-0.35)
+        self._shimmer_anim.setEndValue(1.35)
+        self._shimmer_anim.setDuration(1550)
+        self._shimmer_anim.setLoopCount(-1)
+        self._shimmer_anim.valueChanged.connect(self._on_shimmer_tick)
+
+    def _on_val_tick(self, val):
+        self._value = max(0.0, min(1.0, float(val)))
+        self.update()
+
+    def _on_shimmer_tick(self, val):
+        self._shimmer_p = float(val)
+        self.update()
+
+    def progress_ratio(self) -> float:
+        return float(self._target)
+
+    def _can_shimmer(self) -> bool:
+        if not self._active or not self.isVisible():
+            return False
+        if is_headless_or_hidden(self):
+            return False
+        return get_motion_level() != 'performance' and current_motion_profile().enable_sheen
+
+    def _sync_shimmer(self):
+        if self._can_shimmer():
+            if self._shimmer_anim.state() != QVariantAnimation.Running:
+                self._shimmer_anim.start()
+        else:
+            if self._shimmer_anim.state() == QVariantAnimation.Running:
+                self._shimmer_anim.stop()
+            self._shimmer_p = -0.35
+
+    def set_progress(self, ratio: float, animate: bool = True, active: bool = True):
+        clamped = max(0.0, min(1.0, float(ratio)))
+        self._target = clamped
+        self._active = bool(active)
+        profile = current_motion_profile()
+        instant = (
+            not animate
+            or get_motion_level() == 'performance'
+            or is_headless_or_hidden(self)
+        )
+        self._val_anim.stop()
+        if instant:
+            self._value = clamped
+            self.update()
+        else:
+            self._val_anim.setDuration(profile.selection_ms)
+            self._val_anim.setEasingCurve(make_ease_out())
+            self._val_anim.setStartValue(self._value)
+            self._val_anim.setEndValue(clamped)
+            self._val_anim.start()
+        self._sync_shimmer()
+
+    def stop_animations(self):
+        self._active = False
+        self._val_anim.stop()
+        self._shimmer_anim.stop()
+        self._shimmer_p = -0.35
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._sync_shimmer()
+
+    def hideEvent(self, event):
+        self._shimmer_anim.stop()
+        self._shimmer_p = -0.35
+        super().hideEvent(event)
+
+    def paintEvent(self, event):
+        w, h = float(self.width()), float(self.height())
+        if w <= 1.0 or h <= 1.0:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+
+        radius = h / 2.0
+        track_rect = QRectF(0.0, 0.0, w, h)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QBrush(tcol('#EDE0D9')))
+        p.drawRoundedRect(track_rect, radius, radius)
+
+        clip = QPainterPath()
+        clip.addRoundedRect(track_rect, radius, radius)
+        p.setClipPath(clip)
+
+        val = max(0.0, min(1.0, float(self._value)))
+        if val > 0.005:
+            fill_w = max(h, w * val)
+            fill_rect = QRectF(0.0, 0.0, min(w, fill_w), h)
+            p.setBrush(QBrush(QColor('#FF9500')))
+            p.drawRoundedRect(fill_rect, radius, radius)
+
+        if self._shimmer_anim.state() == QVariantAnimation.Running and -0.25 <= self._shimmer_p <= 1.25:
+            band_w = max(36.0, w * 0.22)
+            sx = -band_w + (w + band_w * 2.0) * self._shimmer_p
+            p.setBrush(QBrush(QColor(255, 255, 255, 68)))
+            p.drawRoundedRect(QRectF(sx, 0.0, band_w, h), radius, radius)
+
+        p.end()
+
+
+class OcrCompileBanner(QWidget):
+    """主窗顶部显卡模型编译进度提示条（浅暖杏扁平自绘卡片 + 平滑展合与进度动效）"""
+
+    _MARGIN_X = 20
+    _MARGIN_TOP = 10
+    _MARGIN_BOT = 0
+    _CARD_RADIUS = 10
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self._expanded = False
+        self._target_height = 58
+        self._step = 0
+        self._total = 7
+        self._stage = 'done'
+
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setMaximumHeight(0)
+
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(
+            self._MARGIN_X + 14,
+            self._MARGIN_TOP + 9,
+            self._MARGIN_X + 14,
+            self._MARGIN_BOT + 10,
+        )
+        outer.setSpacing(7)
+
+        top_row = QHBoxLayout()
+        top_row.setContentsMargins(0, 0, 0, 0)
+        top_row.setSpacing(8)
+
+        self._dot = PulseStatusDot(self)
+        top_row.addWidget(self._dot, 0, Qt.AlignVCenter)
+
+        self._title_lbl = QLabel('')
+        self._title_lbl.setFont(ui_font(9.5, QFont.Bold))
+        self._title_lbl.setStyleSheet('color: #1D1D1F; background: transparent; border: none;')
+        top_row.addWidget(self._title_lbl, 0, Qt.AlignVCenter)
+
+        self._hint_lbl = QLabel('')
+        self._hint_lbl.setFont(ui_font(8.6, QFont.Medium))
+        self._hint_lbl.setStyleSheet(tqss('color: #8A827C; background: transparent; border: none;'))
+        top_row.addWidget(self._hint_lbl, 1, Qt.AlignVCenter)
+
+        self._pct_lbl = QLabel('0%')
+        self._pct_lbl.setFont(mono_font(8.6, QFont.Bold))
+        self._pct_lbl.setAlignment(Qt.AlignCenter)
+        self._pct_lbl.setMinimumWidth(44)
+        self._pct_lbl.setStyleSheet(tqss(
+            'color: #C46A00; background: #FAEBDD; border: 1px solid #F0C999;'
+            'border-radius: 6px; padding: 1px 7px;'
+        ))
+        top_row.addWidget(self._pct_lbl, 0, Qt.AlignVCenter)
+        outer.addLayout(top_row)
+
+        self._progress = SmoothPillProgressBar(height=6, parent=self)
+        outer.addWidget(self._progress)
+
+        self._height_anim = QVariantAnimation(self)
+        self._height_anim.setDuration(220)
+        self._height_anim.setEasingCurve(QEasingCurve.OutCubic)
+        self._height_anim.valueChanged.connect(self._on_height_tick)
+        self._height_anim.finished.connect(self._on_height_finished)
+
+        self.hide()
+
+    def _on_height_tick(self, val):
+        self.setMaximumHeight(max(0, int(round(float(val)))))
+
+    def _on_height_finished(self):
+        if not self._expanded and self.maximumHeight() <= 0:
+            self.hide()
+
+    def _compute_target_height(self) -> int:
+        lay = self.layout()
+        sh = lay.sizeHint().height() if lay is not None else 58
+        return max(54, int(sh))
+
+    def is_compiling(self) -> bool:
+        return bool(self._expanded)
+
+    def title_text(self) -> str:
+        return self._title_lbl.text()
+
+    def percent_text(self) -> str:
+        return self._pct_lbl.text()
+
+    def progress_ratio(self) -> float:
+        return self._progress.progress_ratio()
+
+    def set_compile_progress(self, step: int, total: int, stage: str):
+        from foxo.i18n import tr
+
+        t_val = max(1, int(total or 1))
+        s_val = max(0, int(step or 0))
+        st = str(stage or '')
+        self._step = s_val
+        self._total = t_val
+        self._stage = st
+
+        if st == 'done' or s_val >= t_val:
+            self.collapse()
+            return
+
+        pct = int(round(min(s_val, t_val) * 100.0 / t_val))
+        bucket_total = max(1, t_val - 1)
+        if st == 'load' or s_val <= 0:
+            self._title_lbl.setText(tr('正在加载显卡识别模型...'))
+            ratio = 0.06
+        else:
+            cur = min(s_val, bucket_total)
+            self._title_lbl.setText(
+                tr('显卡模型编译中 ({cur}/{tot} · {pct}%)', cur=cur, tot=bucket_total, pct=pct)
+            )
+            ratio = min(1.0, float(s_val) / float(t_val))
+        self._hint_lbl.setText(tr('首次约需半分钟，之后约 1–2 秒'))
+        self._pct_lbl.setText(f'{pct}%')
+
+        headless = is_headless_or_hidden(self)
+        profile = current_motion_profile()
+        instant = headless or get_motion_level() == 'performance'
+
+        self._expanded = True
+        self.show()
+        self._target_height = self._compute_target_height()
+        if headless:
+            self._dot.set_state(False, '#FF9500')
+            self._dot._color_anim.stop()
+            self._dot._color = QColor('#FF9500')
+            self._dot._target_color = QColor('#FF9500')
+            self._dot.update()
+        else:
+            self._dot.set_state(True, '#FF9500')
+        self._progress.set_progress(ratio, animate=not instant, active=True)
+
+        self._height_anim.stop()
+        if instant:
+            self.setMaximumHeight(self._target_height)
+        elif self.maximumHeight() != self._target_height:
+            self._height_anim.setDuration(profile.selection_ms)
+            self._height_anim.setEasingCurve(make_ease_out())
+            self._height_anim.setStartValue(float(self.maximumHeight()))
+            self._height_anim.setEndValue(float(self._target_height))
+            self._height_anim.start()
+        self.update()
+
+    def collapse(self, animate: bool = True):
+        self._expanded = False
+        self._dot.set_state(False)
+        self._progress.stop_animations()
+        profile = current_motion_profile()
+        instant = (
+            not animate
+            or is_headless_or_hidden(self)
+            or get_motion_level() == 'performance'
+            or not self.isVisible()
+        )
+        self._height_anim.stop()
+        if instant:
+            self.setMaximumHeight(0)
+            self.hide()
+            return
+        self._height_anim.setDuration(profile.return_ms)
+        self._height_anim.setEasingCurve(make_close_ease())
+        self._height_anim.setStartValue(float(self.maximumHeight()))
+        self._height_anim.setEndValue(0.0)
+        self._height_anim.start()
+
+    def stop_animations(self):
+        self._expanded = False
+        self._height_anim.stop()
+        self._dot.set_state(False)
+        self._progress.stop_animations()
+
+    def paintEvent(self, event):
+        w, h = float(self.width()), float(self.height())
+        card_w = w - 2.0 * self._MARGIN_X
+        card_h = h - self._MARGIN_TOP - self._MARGIN_BOT
+        if card_w <= 2.0 or card_h <= 2.0:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing, True)
+        rect = QRectF(
+            float(self._MARGIN_X) + 0.5,
+            float(self._MARGIN_TOP) + 0.5,
+            card_w - 1.0,
+            card_h - 1.0,
+        )
+        p.setBrush(QBrush(tcol('#F9ECE6')))
+        p.setPen(QPen(tcol('#DECBC2'), 1.0))
+        p.drawRoundedRect(rect, float(self._CARD_RADIUS), float(self._CARD_RADIUS))
         p.end()

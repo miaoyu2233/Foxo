@@ -346,6 +346,8 @@ from foxo.ui.widgets import (
     NoWheelComboBox,
     FoxoTrayMenu,
     FoxoToastPopup,
+    SmoothPillProgressBar,
+    OcrCompileBanner,
     FoxoRoundedWindowFrame,
     FoxoTooltipPopup,
     RoundedTableFrame,
@@ -4967,16 +4969,8 @@ class SettingsPanel(QFrame):
         bar_lay.addWidget(self._ocr_model_btn, 0, Qt.AlignVCenter)
         bar_outer.addLayout(bar_lay)
 
-        self._ocr_warmup_progress_bar = QProgressBar()
+        self._ocr_warmup_progress_bar = SmoothPillProgressBar(height=6, parent=bar)
         self._ocr_warmup_progress_bar.setObjectName('ocrWarmupBar')
-        self._ocr_warmup_progress_bar.setRange(0, 7)
-        self._ocr_warmup_progress_bar.setValue(0)
-        self._ocr_warmup_progress_bar.setTextVisible(False)
-        self._ocr_warmup_progress_bar.setFixedHeight(6)
-        self._ocr_warmup_progress_bar.setStyleSheet(
-            'QProgressBar#ocrWarmupBar { background: #FCE2C9; border: none; border-radius: 3px; }'
-            'QProgressBar#ocrWarmupBar::chunk { background: #FF9500; border-radius: 3px; }'
-        )
         self._ocr_warmup_progress_bar.hide()
         bar_outer.addWidget(self._ocr_warmup_progress_bar)
 
@@ -5064,9 +5058,9 @@ class SettingsPanel(QFrame):
         if warmup is not None and not downloading:
             step, total, stage = warmup
             if pbar is not None:
-                pbar.setRange(0, max(1, total))
-                pbar.setValue(max(0, min(step, total)))
+                ratio = 0.06 if (stage == 'load' or step <= 0) else min(1.0, float(step) / float(max(1, total)))
                 pbar.show()
+                pbar.set_progress(ratio, animate=True, active=True)
             bucket_total = max(1, total - 1)
             if stage == 'load' or step <= 0:
                 msg = tr('首次显卡编译优化中（加载模型，首次约 30-50 秒，二次启动约 1-2 秒）...')
@@ -5084,6 +5078,7 @@ class SettingsPanel(QFrame):
             return
 
         if pbar is not None:
+            pbar.stop_animations()
             pbar.hide()
 
         if sel_key in ('ja_ui', 'ja_server'):
@@ -7816,6 +7811,7 @@ class SettingsWindow(QWidget):
         self._precheck_ready.connect(self._on_precheck_ready)
         self._ocr_warmup_gen = 0
         self._ocr_warmup_active = False
+        self._ocr_compiling = False
         self._ocr_warmup_progress.connect(self._on_ocr_warmup_progress)
         self._last_error_toast = ('', 0.0)
         self._drag_pos = None
@@ -7891,37 +7887,50 @@ class SettingsWindow(QWidget):
         p.fillRect(self.rect(), QBrush(QColor(0, 0, 0, 0)))
         p.end()
 
+    def _sync_compile_buttons(self):
+        compiling = bool(getattr(self, '_ocr_compiling', False))
+        if hasattr(self, 'btn_toggle') and self.btn_toggle is not None:
+            self.btn_toggle.setEnabled(not compiling)
+        if hasattr(self, 'btn_manual_once') and self.btn_manual_once is not None:
+            if compiling or self.running:
+                self.btn_manual_once.setEnabled(False)
+            else:
+                self.btn_manual_once.setEnabled(True)
+
     def _on_ocr_warmup_progress(self, step: int, total: int, stage: str):
         if getattr(self, '_closing', False):
             return
+        t_val = max(1, int(total or 1))
+        s_val = max(0, int(step or 0))
+        is_done = (stage == 'done' or s_val >= t_val)
+        self._ocr_compiling = not is_done
+
+        banner = getattr(self, '_ocr_compile_banner', None)
+        if banner is not None:
+            banner.set_compile_progress(s_val, t_val, stage)
         sp = getattr(self, 'settings_panel', None)
         if sp is not None:
-            sp.set_ocr_warmup_progress(step, total, stage)
+            sp.set_ocr_warmup_progress(s_val, t_val, stage)
+        self._sync_compile_buttons()
+        self._sync_tray_menu_state()
+
         lbl = getattr(self, 'status_label', None)
         if lbl is None:
             return
         if self.running or getattr(self, '_manual_page_active', False):
             self._ocr_warmup_active = False
             return
-        t_val = max(1, int(total or 1))
-        s_val = max(0, int(step or 0))
-        if stage == 'done' or s_val >= t_val:
+        if is_done:
             if getattr(self, '_ocr_warmup_active', False):
                 self._ocr_warmup_active = False
                 lbl.setText(tr('已停止'))
         else:
             self._ocr_warmup_active = True
-            bucket_total = max(1, t_val - 1)
+            pct = int(round(min(s_val, t_val) * 100.0 / t_val))
             if stage == 'load' or s_val <= 0:
-                lbl.setText(tr('首次显卡编译优化中...'))
+                lbl.setText(tr('编译中...'))
             else:
-                lbl.setText(
-                    tr(
-                        '首次显卡编译优化中 ({cur}/{tot})...',
-                        cur=min(s_val, bucket_total),
-                        tot=bucket_total,
-                    )
-                )
+                lbl.setText(tr('编译中 {pct}%', pct=pct))
 
     def _preload_ocr(self):
         if getattr(self, '_closing', False):
@@ -8142,6 +8151,10 @@ class SettingsWindow(QWidget):
         top_sep.setFixedHeight(1)
         top_sep.setStyleSheet('background: #EADAD3; border: none;')
         cl.addWidget(top_sep)
+
+        # 顶部显卡模型编译进度条（位于页面栈之上，主页与设置页均可见，空闲时折叠隐藏）
+        self._ocr_compile_banner = OcrCompileBanner(self)
+        cl.addWidget(self._ocr_compile_banner)
 
         # ========== 页面栈：主页双栏工作台 / 内嵌设置面板 ==========
         self._page_stack = QStackedWidget()
@@ -9014,8 +9027,14 @@ class SettingsWindow(QWidget):
                 self._header_status_lbl.setText(tr('单页翻译'))
             else:
                 self._header_status_lbl.setText(tr('已停止'))
+        compiling = bool(getattr(self, '_ocr_compiling', False))
+        if hasattr(self, 'btn_toggle') and self.btn_toggle is not None:
+            self.btn_toggle.setEnabled(not compiling)
         if hasattr(self, 'btn_manual_once') and self.btn_manual_once is not None:
-            if running:
+            if compiling:
+                self.btn_manual_once.setEnabled(False)
+                self.btn_manual_once.setText(tr('单页翻译'))
+            elif running:
                 self.btn_manual_once.setEnabled(False)
                 self.btn_manual_once.setText(tr('单页翻译'))
             elif manual_active:
@@ -9151,8 +9170,8 @@ class SettingsWindow(QWidget):
         self._show_clipboard_status(tr('剪贴板已翻译，可按 Ctrl+V 粘贴'), kind='success', auto_hide_ms=1600)
 
     def trigger_manual_page_translation(self):
-        """按键翻译（单页）：自动翻译运行期间失效；关闭自动翻译时激活（按一次仅译本页，再按关闭）"""
-        if self.running:
+        """按键翻译（单页）：自动翻译运行期间或模型编译期间失效；关闭自动翻译时激活（按一次仅译本页，再按关闭）"""
+        if self.running or getattr(self, '_ocr_compiling', False):
             return
 
         if getattr(self, '_manual_page_active', False):
@@ -9195,6 +9214,8 @@ class SettingsWindow(QWidget):
         self.dispatch_worker(force_refresh=True, single_shot=True)
 
     def toggle_translation(self):
+        if getattr(self, '_ocr_compiling', False) and not self.running:
+            return
         config['src_lang'] = 'ja'
         config['dest_lang'] = 'zh-CN'
         config['translation_source'] = self.settings_panel.current_provider
@@ -9924,6 +9945,10 @@ class SettingsWindow(QWidget):
             self.minimize_to_tray()
             return
         self._closing = True
+        self._ocr_warmup_gen = getattr(self, '_ocr_warmup_gen', 0) + 1
+        banner = getattr(self, '_ocr_compile_banner', None)
+        if banner is not None:
+            banner.stop_animations()
         if hasattr(self, '_auto_update_timer') and self._auto_update_timer is not None:
             self._auto_update_timer.stop()
         if hasattr(self, 'settings_panel') and self.settings_panel is not None:
