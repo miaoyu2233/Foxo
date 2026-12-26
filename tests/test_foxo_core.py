@@ -2939,6 +2939,7 @@ class TestDirectMlJapaneseOcrAndBoundedAiConcurrency(unittest.TestCase):
         from foxo import worker as worker_mod
         from foxo.config import config
 
+        orig_src = config.get('src_lang')
         orig_dml = config.get('use_directml')
         orig_jp = config.get('ocr_rapid_jp_model')
         calls = []
@@ -2951,6 +2952,7 @@ class TestDirectMlJapaneseOcrAndBoundedAiConcurrency(unittest.TestCase):
 
         try:
             worker_mod.reset_ocr_engine()
+            config['src_lang'] = 'ja'
             config['use_directml'] = True
             config['ocr_rapid_jp_model'] = True
             with patch.object(rapidocr_onnxruntime, 'RapidOCR', side_effect=_fake_rapid), \
@@ -2976,6 +2978,7 @@ class TestDirectMlJapaneseOcrAndBoundedAiConcurrency(unittest.TestCase):
                 self.assertEqual(m3.text_rec.rec_batch_num, 32)
         finally:
             worker_mod.reset_ocr_engine()
+            config['src_lang'] = orig_src
             config['use_directml'] = orig_dml
             config['ocr_rapid_jp_model'] = orig_jp
 
@@ -2985,6 +2988,7 @@ class TestDirectMlJapaneseOcrAndBoundedAiConcurrency(unittest.TestCase):
         from foxo import worker as worker_mod
         from foxo.config import config
 
+        orig_src = config.get('src_lang')
         orig_dml = config.get('use_directml')
         orig_jp = config.get('ocr_rapid_jp_model')
         calls = []
@@ -2997,6 +3001,7 @@ class TestDirectMlJapaneseOcrAndBoundedAiConcurrency(unittest.TestCase):
 
         try:
             worker_mod.reset_ocr_engine()
+            config['src_lang'] = 'ja'
             config['use_directml'] = False
             config['ocr_rapid_jp_model'] = False
             with patch.object(rapidocr_onnxruntime, 'RapidOCR', side_effect=_fake_rapid), \
@@ -3011,6 +3016,7 @@ class TestDirectMlJapaneseOcrAndBoundedAiConcurrency(unittest.TestCase):
                 self.assertEqual(calls[0].get('rec_keys_path'), '/tmp/v5_dict.txt')
         finally:
             worker_mod.reset_ocr_engine()
+            config['src_lang'] = orig_src
             config['use_directml'] = orig_dml
             config['ocr_rapid_jp_model'] = orig_jp
 

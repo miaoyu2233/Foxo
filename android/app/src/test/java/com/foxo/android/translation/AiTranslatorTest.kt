@@ -334,4 +334,29 @@ class AiTranslatorTest {
         assertFalse(capturedBodies[1].optBoolean("stream", false))
         assertEquals("你好", res.translations[0])
     }
+
+    @Test
+    fun koreanPromptAndGlossaryScannerWorkCleanly() {
+        val koPrompt = AiPromptBuilder.buildStaticSystemPrompt("ko", "zh-CN", isBatch = true)
+        assertTrue(koPrompt.contains("Korean"))
+        assertTrue(koPrompt.contains("Simplified Chinese"))
+        assertTrue(koPrompt.contains("Hangul"))
+        assertFalse(koPrompt.contains("キポ"))
+
+        val pool = mapOf(
+            "아주르 프로밀리아" to "蓝色星原：旅谣",
+            "키보" to "奇波",
+            "HP" to "生命值",
+            "미등장" to "未登场",
+        )
+        val hits = GlossaryScanner.getRelevantGlossary(
+            sourceTexts = listOf("아주르프로밀리아 키보 최대 HP"),
+            termPool = pool,
+            maxItems = 40,
+        ).toMap()
+        assertEquals("蓝色星原：旅谣", hits["아주르 프로밀리아"])
+        assertEquals("奇波", hits["키보"])
+        assertEquals("生命值", hits["HP"])
+        assertFalse(hits.containsKey("미등장"))
+    }
 }

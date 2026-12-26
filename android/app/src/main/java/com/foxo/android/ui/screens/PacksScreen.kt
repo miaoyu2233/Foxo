@@ -83,6 +83,7 @@ enum class PackBuildStatusTone {
 
 data class PackBuilderUiState(
     val gameName: String = "",
+    val srcLang: String = "ja",
     val referenceText: String = "",
     val enableSearch: Boolean = true,
     val isRunning: Boolean = false,
@@ -96,6 +97,7 @@ data class PackBuilderUiState(
 sealed interface PackBuilderDialogState {
     data class ConfirmBuild(
         val gameName: String,
+        val srcLang: String = "ja",
         val provider: PackBuilderProviderInfo,
         val enableSearch: Boolean,
     ) : PackBuilderDialogState
@@ -164,11 +166,12 @@ fun PacksScreen(
     onImportJson: () -> Unit,
     onImportCsvTsv: () -> Unit,
     onGameNameChange: (String) -> Unit,
+    onSrcLangChange: (String) -> Unit,
     onReferenceTextChange: (String) -> Unit,
     onEnableSearchChange: (Boolean) -> Unit,
     onGoConfigureProvider: () -> Unit,
     onRequestStartBuild: () -> Unit,
-    onConfirmStartBuild: (gameName: String, enableSearch: Boolean) -> Unit,
+    onConfirmStartBuild: (gameName: String, enableSearch: Boolean, srcLang: String) -> Unit,
     onCancelBuild: () -> Unit,
     onRequestUpdatePack: (GamePackSummary) -> Unit,
     onConfirmStartUpdate: (packId: String, packName: String, enableSearch: Boolean) -> Unit,
@@ -554,6 +557,27 @@ fun PacksScreen(
                             )
 
                             Spacer(modifier = Modifier.height(10.dp))
+                            Text(
+                                text = strings.packBuilder.labelPackSrcLang,
+                                color = FoxoColors.TextSecondary,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            FoxoSegmentedControl(
+                                options = listOf(
+                                    "ja" to strings.srcLangJa,
+                                    "ko" to strings.srcLangKo,
+                                ),
+                                selectedKey = FoxoSettings.normalizeSrcLang(buildState.srcLang),
+                                onSelect = { key ->
+                                    if (!buildState.isRunning) {
+                                        onSrcLangChange(FoxoSettings.normalizeSrcLang(key))
+                                    }
+                                },
+                            )
+
+                            Spacer(modifier = Modifier.height(10.dp))
                             FoxoTextField(
                                 value = buildState.referenceText,
                                 onValueChange = onReferenceTextChange,
@@ -830,6 +854,12 @@ private fun PackRowCard(
                     textColor = FoxoColors.TextSecondary,
                     borderColor = FoxoColors.BorderCtrl,
                 )
+                FoxoBadgePill(
+                    text = "${pack.srcLang} -> ${pack.destLang}",
+                    bgColor = FoxoColors.SurfaceElevated,
+                    textColor = FoxoColors.TextSecondary,
+                    borderColor = FoxoColors.BorderLight,
+                )
                 if (pack.id in BUILTIN_PROTECTED_PACK_IDS) {
                     FoxoBadgePill(
                         text = strings.onlinePacks.badgeBuiltinOfficial,
@@ -1065,7 +1095,7 @@ private fun OnlinePackRowCard(
 private fun PackBuilderDialogs(
     dialogState: PackBuilderDialogState?,
     strings: FoxoStrings,
-    onConfirmStartBuild: (gameName: String, enableSearch: Boolean) -> Unit,
+    onConfirmStartBuild: (gameName: String, enableSearch: Boolean, srcLang: String) -> Unit,
     onConfirmStartUpdate: (packId: String, packName: String, enableSearch: Boolean) -> Unit,
     onConfirmSavePartial: (GamePack) -> Unit,
     onSwitchActivePack: (String) -> Unit,
@@ -1079,10 +1109,12 @@ private fun PackBuilderDialogs(
         null -> {}
         is PackBuilderDialogState.ConfirmBuild -> {
             val searchDesc = if (dialogState.enableSearch) pb.packSearchOnDesc else pb.packSearchOffDesc
+            val srcLangLabel = if (dialogState.srcLang == "ko") strings.srcLangKo else strings.srcLangJa
             val msg = String.format(
                 Locale.US,
                 pb.packConfirmBuildMsgFmt,
                 dialogState.gameName,
+                srcLangLabel,
                 dialogState.provider.providerLabel,
                 dialogState.provider.model,
                 pb.packTierStandardDesc,
@@ -1094,7 +1126,7 @@ private fun PackBuilderDialogs(
                 message = msg,
                 confirmText = strings.confirm,
                 cancelText = strings.cancel,
-                onConfirm = { onConfirmStartBuild(dialogState.gameName, dialogState.enableSearch) },
+                onConfirm = { onConfirmStartBuild(dialogState.gameName, dialogState.enableSearch, dialogState.srcLang) },
                 onDismiss = onDismiss,
             )
         }

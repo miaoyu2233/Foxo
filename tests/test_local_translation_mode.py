@@ -302,7 +302,8 @@ class TestLocalTranslationMode(unittest.TestCase):
                 'dst': '施放技能时，对敌人造成攻击力120%的伤害，持续8秒。',
             }],
         })
-        with patch.object(pack_manager, 'get_active_pack', return_value=sample_pack):
+        with patch.dict(config, {'src_lang': 'ja'}), \
+             patch.object(pack_manager, 'get_active_pack', return_value=sample_pack):
             # O(1) 精确术语与数值参数化骨架均应命中
             self.assertEqual(lookup_glossary_fast('装備編成'), '装备编成')
             self.assertEqual(

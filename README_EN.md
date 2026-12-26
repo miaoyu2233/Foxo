@@ -73,6 +73,12 @@ Foxo ships pre-tuned for Azur Promilia's 3D dynamic backgrounds and stylized Jap
 
 - **Numeric `terms` Templates**: Game pack `terms` support labeled numeric templates (for example, `"残り{0}回": "{0} attempts left"` translates `残り12回` directly to `12 attempts left`); repeated placeholders must match, while numeric-only and ambiguous entries are skipped.
 
+#### Korean -> Simplified Chinese Support (PC & Android)
+
+- **Bundled Korean PP-OCRv5 Mobile Model (Apache-2.0)**: Both PC and Android ship with PaddleOCR / RapidOCR's `korean_PP-OCRv5_rec_mobile` (Mixed FP16 ~`6.52 MiB`, plus FP32 ~`12.86 MiB` for PC CPU, reusing `ch_PP-OCRv5_det_mobile.onnx` and `ppocrv5_korean_dict.txt`). Korean mode automatically skips the Japanese `cp932` CTC filter and preserves spaces between Hangul words across WinRT and RapidOCR.
+- **Independent Source Language Switch & Pack/Cache Isolation**: Both PC Home and Android Home provide an independent **Source Language (`Japanese / Korean`)** segmented switch that never mutates `active_game_pack` or clears translation cache. Ships with `data/game_dict_ko.json` (384 universal Korean game UI terms); active game packs only apply when their `src_lang` matches the active source language. **Settings -> Packs -> Create Pack** lets you choose `Japanese` or `Korean` for new packs, and online Korean packs (such as `azur_promilia_kr`) can be downloaded on demand from the **Online Pack Store**.
+- **`F10` Auto-Follows `ZH -> KO`**: In Korean mode, `F10` automatically translates copied Chinese chat into natural spoken Korean (`Polite` jondaetmal / `Casual` banmal) with reverse Korean glossary recall and 0ms in-session echo-back.
+
 ### Online / Offline Dual Mode, L1+WAL Cache & `rapidfuzz` Packs
 
 - **Online / Offline Local Mode (`translation_mode`)**: Switch instantly on the Home bar. **Local** mode makes zero network API calls and resolves text strictly via the active game pack, general dictionary, and local cache (leaving misses untouched).
@@ -80,11 +86,11 @@ Foxo ships pre-tuned for Azur Promilia's 3D dynamic backgrounds and stylized Jap
 - **Per-Game Isolated 2,048-Entry L1 LRU + SQLite WAL Cache**: Partitioned by active `game_pack` (10,000 true LRU entries per game with lossless legacy migration) to prevent cross-game translation bleed. Hot lookups resolve directly from an in-memory `OrderedDict` with deferred `last_used_at` batch writeback and AI/MT `tier` isolation; inspect per-game/total counts, clear only the current game, or run `VACUUM` under **Settings -> Performance**.
 - **`rapidfuzz` C++ SIMD & Noise Cleaning**: Fuzzy/prefix matching and cross-frame retention checks use `rapidfuzz.distance.Indel` (~`53x` faster than pure Python, with `SequenceMatcher` fallback); `ocr_winrt.py` trims leading UI icon misreads while `worker.py` isolates standalone stat lines, merges same-row fragments with left-edge alignment anchoring, preserves quest `◆` bullets, and blocks `0000000` / long HUD UID artifacts.
 
-### Clipboard ZH -> JA Spoken Chat & Session Echo-Back (`F10`)
+### Clipboard ZH -> JA / ZH -> KO Spoken Chat & Session Echo-Back (`F10`)
 
-- **One-Key In-Game Chat Loop**: Works independently of Auto Translation. Copy Chinese chat text (`Ctrl+C`), press `F10` to translate it into natural spoken Japanese in the background and write it back to the clipboard, then press `Ctrl+V` to paste directly into game chat. Displays a non-activating, edge-clamped `ClipboardStatusToast` beside the cursor with empty/length (`500` chars)/already-Japanese/overwrite-race guards.
-- **Reverse Game-Pack Recall & Dual Tones**: Builds a reverse (`ZH -> JA`) glossary from the active game pack and general dictionary so skill, item, character, and dungeon terms stay accurate; toggle between **Polite** (default, for random teammates) and **Casual** (for friends/guilds) under **Settings -> Hotkeys**; automatically borrows `qwen-flash` when using DashScope `qwen-mt-*` models.
-- **0ms In-Session Echo-Back**: Never pollutes the screen SQLite cache. Sent Japanese messages are held in a transient in-memory session table (cleared on exit) so when screen OCR reads your own chat message back (even with nickname colon prefixes or minor OCR jitter), it replaces back to your original Chinese in 0ms.
+- **One-Key In-Game Chat Loop**: Works independently of Auto Translation and automatically follows the active **Source Language** (`ZH -> JA` in Japanese mode, `ZH -> KO` in Korean mode). Copy Chinese chat text (`Ctrl+C`), press `F10` to translate it into natural spoken Japanese or Korean in the background and write it back to the clipboard, then press `Ctrl+V` to paste directly into game chat. Displays a non-activating, edge-clamped `ClipboardStatusToast` beside the cursor with empty/length (`500` chars)/already-target-language/overwrite-race guards.
+- **Reverse Game-Pack Recall & Dual Tones**: Builds a reverse (`ZH -> JA` / `ZH -> KO`) glossary from the active language-matching game pack and general dictionary so skill, item, character, and dungeon terms stay accurate; toggle between **Polite** (default: Japanese keigo / Korean jondaetmal, for random teammates) and **Casual** (Japanese plain / Korean banmal, for friends/guilds) under **Settings -> Hotkeys**; automatically borrows `qwen-flash` when using DashScope `qwen-mt-*` models.
+- **0ms In-Session Echo-Back**: Never pollutes the screen SQLite cache. Sent Japanese or Korean messages are held in a transient in-memory session table (cleared on exit) so when screen OCR reads your own chat message back (even with nickname colon prefixes or minor OCR jitter), it replaces back to your original Chinese in 0ms.
 
 ### Adaptive Streaming AI, Flat Single-Window UI & Recording Demo Mode
 

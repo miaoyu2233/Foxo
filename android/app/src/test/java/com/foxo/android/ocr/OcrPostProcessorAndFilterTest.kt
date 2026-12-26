@@ -187,4 +187,78 @@ class OcrPostProcessorAndFilterTest {
         val aligned = OcrPostProcessor.inferBoxAlignments(paraMerged)
         assertEquals(List(5) { TextAlign.RIGHT }, aligned.map { it.align })
     }
+
+    @Test
+    fun koreanOcrRoutingCtcDecodeAndSpacePreservationWork() {
+        // Model asset selection routes ja vs ko to mobile FP16 models
+        assertEquals(
+            "ch_PP-OCRv5_rec_mobile_fp16.onnx" to "ppocrv5_dict.txt",
+            PpOcrV5Engine.recModelAssetForLang("ja"),
+        )
+        assertEquals(
+            "korean_PP-OCRv5_rec_mobile_fp16.onnx" to "ppocrv5_korean_dict.txt",
+            PpOcrV5Engine.recModelAssetForLang("ko"),
+        )
+
+        // JaCtcFilter skips cp932 mask for Korean (and when applyJaMask = false)
+        val koLines = listOf("설", "정", "게", "임")
+        val koFilter = JaCtcFilter(koLines, applyJaMask = false)
+        assertEquals(0, koFilter.invalidCount())
+        val numClasses = koLines.size + 2 // blank + dict + trailing space
+        val logits = FloatArray(3 * numClasses) { 0.001f }
+        logits[0 * numClasses + 1] = 0.95f // 설
+        logits[1 * numClasses + 2] = 0.92f // 정
+        logits[2 * numClasses + 5] = 0.90f // space
+        val decoded = koFilter.decodeGreedy(logits, 3, numClasses, srcLang = "ko")
+        assertEquals("설정 ", decoded.text)
+
+        // Clean & preserve spaces in Korean text
+        assertEquals("게임으로 돌아가기", OcrPostProcessor.cleanOcrText("게임으로  돌아가기", srcLang = "ko"))
+        assertEquals("보상 120개", OcrPostProcessor.cleanOcrText("보상 120개", srcLang = "ko"))
+        assertEquals("퀘스트", OcrPostProcessor.cleanOcrText("◆퀘스트", srcLang = "ko"))
+        assertEquals("◆퀘스트◆", OcrPostProcessor.cleanOcrText("◆퀘스트◆", srcLang = "ko"))
+        assertEquals("설정", OcrPostProcessor.cleanOcrText("*설정", srcLang = "ko"))
+
+        // Language filtering for ko -> zh-CN
+        assertTrue(OcrPostProcessor.shouldTranslate("게임으로 돌아가기", srcLang = "ko", destLang = "zh-CN"))
+        assertTrue(OcrPostProcessor.shouldTranslate("보상 120개", srcLang = "ko", destLang = "zh-CN"))
+        assertTrue(OcrPostProcessor.shouldTranslate("공격력 +15%", srcLang = "ko", destLang = "zh-CN"))
+        assertFalse(OcrPostProcessor.shouldTranslate("가000000", srcLang = "ko", destLang = "zh-CN"))
+        assertFalse(OcrPostProcessor.shouldTranslate("开始游戏", srcLang = "ko", destLang = "zh-CN"))
+        assertTrue(OcrPostProcessor.isUntranslatedEcho("설정", "설정", srcLang = "ko", destLang = "zh-CN"))
+        assertFalse(OcrPostProcessor.isUntranslatedEcho("설정", "设置", srcLang = "ko", destLang = "zh-CN"))
+
+        // Same-row fragment merge preserves spaces between Korean words & blocks trailing keycaps
+        val koRow = listOf(
+            OcrBox(10f, 50f, 95f, 74f, "게임으로"),
+            OcrBox(101f, 50f, 190f, 74f, "돌아가기"),
+            OcrBox(10f, 100f, 65f, 124f, "보상"),
+            OcrBox(70f, 100f, 130f, 124f, "120개"),
+            OcrBox(10f, 150f, 100f, 174f, "스킬 사용"),
+            OcrBox(108f, 150f, 134f, 174f, "G"),
+        )
+        val koRowMerged = OcrPostProcessor.mergeSameRowFragments(koRow, srcLang = "ko")
+        val koRowTexts = koRowMerged.map { it.text }
+        assertTrue("게임으로 돌아가기" in koRowTexts)
+        assertTrue("보상 120개" in koRowTexts)
+        assertTrue("스킬 사용" in koRowTexts)
+        assertFalse("스킬 사용 G" in koRowTexts)
+        assertFalse("스킬 사용G" in koRowTexts)
+
+        // Paragraph merge joins wrapped Korean lines with space while isolating stat lines
+        val koPara = listOf(
+            OcrBox(20f, 100f, 260f, 124f, "공격력 +15%"),
+            OcrBox(20f, 132f, 300f, 156f, "공격력이 120% 상승하고"),
+            OcrBox(20f, 160f, 200f, 184f, "5초간 지속됩니다."),
+        )
+        val koMerged = OcrPostProcessor.mergeLinesIntoParagraphs(koPara, srcLang = "ko")
+        assertEquals(2, koMerged.size)
+        assertEquals("공격력 +15%", koMerged[0].text)
+        assertEquals("공격력이 120% 상승하고 5초간 지속됩니다.", koMerged[1].text)
+
+        // Real bundled Korean dictionary loads cleanly with zero cp932 mask entries
+        val koDictText = resolveRepoFile("models/ocr/ppocrv5_korean_dict.txt").readText(Charsets.UTF_8)
+        val realKoFilter = JaCtcFilter.fromRawDictText(koDictText, applyJaMask = false)
+        assertEquals(0, realKoFilter.invalidCount())
+    }
 }

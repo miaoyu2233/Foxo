@@ -27,6 +27,8 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
         self._orig_log_max_files = int(config.get('log_max_files', 10))
         self._orig_jp_ui_model = config.get('ocr_jp_ui_model', 'default')
         self._orig_use_directml = bool(config.get('use_directml', True))
+        self._orig_src_lang = config.get('src_lang', 'ja')
+        self._orig_active_pack = config.get('active_game_pack', 'azur_promilia')
 
     def tearDown(self):
         config['settings_mode'] = self._orig_settings_mode
@@ -36,6 +38,8 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
         config['log_max_files'] = self._orig_log_max_files
         config['ocr_jp_ui_model'] = self._orig_jp_ui_model
         config['use_directml'] = self._orig_use_directml
+        config['src_lang'] = self._orig_src_lang
+        config['active_game_pack'] = self._orig_active_pack
 
     def test_default_settings_mode_and_load_config_validation(self):
         self.assertEqual(DEFAULT_CONFIG['settings_mode'], 'simple')
@@ -219,6 +223,29 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
             '首次显卡编译优化中 ({cur}/{tot})...',
             '首次显卡编译优化中（加载模型，首次约 30-50 秒，二次启动约 1-2 秒）...',
             '首次显卡编译优化中 ({cur}/{tot})，首次约 30-50 秒，二次启动约 1-2 秒...',
+            '识别语言',
+            '日语',
+            '韩语',
+            '韩语 KO',
+            '韩语游戏实时原地翻译',
+            '源语言',
+            '决定词库原文语言与提示词模板',
+            '识别语言说明',
+            '日语 -> 简体中文',
+            '韩语 -> 简体中文',
+            '使用内置日文 OCR 与日语通用词典；仅匹配源语言为日语的游戏词库包，F10 剪贴板自动中译日。',
+            '使用内置韩语 PP-OCRv5 模型与韩语通用词典，保留韩语词间空格；切换语言不会修改当前游戏词库或清除缓存，F10 剪贴板自动中译韩。',
+            '当前识别语言为韩语，自动使用内置韩语 PP-OCRv5 轻量模型；上方日文模型选项仅在日语模式下生效。',
+            'Windows 原生 WinRT OCR（韩语 ko-KR）',
+            '使用系统 WinRT',
+            '韩语 PP-OCRv5 已就绪',
+            '韩语模型已就绪',
+            '韩语 PP-OCRv5 模型未找到（将自动回退 WinRT）',
+            '韩语模型缺失',
+            '剪贴板翻译（中 -> 韩）',
+            '将剪贴板中的中文口语翻译为韩语并写回，支持当前韩语词库；按 Ctrl+V 直接粘贴',
+            '自动跟随当前识别语言（中译日 / 中译韩）：礼貌适合野队与陌生玩家（日语敬体 / 韩语 존댓말），口语适合熟人与公会聊天（日语简体 / 韩语 반말）；不写入屏幕缓存，发出的外语在本次运行内自动直替回原中文；使用百炼 qwen-mt 时自动借用 qwen-flash。',
+            '当前剪贴板内容已是韩文，已跳过',
             '模型已校验就绪',
             '{name} 日服 UI 模型：已就绪（SHA-256 已校验）',
             '{name} 已校验（仅日语且开启日文增强时生效）',
@@ -525,6 +552,7 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
 
         orig_lang = get_language()
         config['settings_mode'] = 'simple'
+        config['src_lang'] = 'ja'
         config['ocr_jp_ui_model'] = 'default'
         panel = None
         try:
@@ -800,6 +828,115 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
                 win._on_ocr_warmup_progress(7, 7, 'done')
         finally:
             config['frame_confirm_frames'] = orig_confirm
+            if win is not None:
+                win.overlay.close()
+                win.close()
+                self.app.processEvents()
+
+    def test_korean_src_lang_switcher_independence_and_ui_sync(self):
+        """主页日语/韩语切换应严格独立于游戏词库与缓存，并同步性能页状态、F10 剪贴板标签与制作词库源语言"""
+        orig_lang = get_language()
+        orig_warmup = config.get('ocr_warmup', True)
+        config['src_lang'] = 'ja'
+        config['active_game_pack'] = 'azur_promilia'
+        config['ocr_engine'] = 'auto'
+        config['use_directml'] = True
+        config['ocr_warmup'] = True
+        win = None
+        try:
+            with patch('foxo.ui.settings_window.GlobalHotkeyManager.register_defaults'), \
+                 patch('foxo.ui.settings_window.SettingsWindow._preload_ocr') as mock_preload, \
+                 patch('foxo.ui.settings_window.QSystemTrayIcon.show'), \
+                 patch('foxo.ui.settings_window.translate_pool.shutdown'), \
+                 patch('foxo.ui.settings_window.save_config'), \
+                 patch('foxo.ui.settings_window.reset_ocr_engine') as mock_reset_ocr, \
+                 patch('foxo.ui.settings_window.reset_dedup_state') as mock_reset_dedup, \
+                 patch('foxo.translate_cache.clear') as mock_cache_clear:
+                set_language('zh-CN')
+                win = SettingsWindow()
+                win.setAttribute(Qt.WA_DontShowOnScreen, True)
+                win.show()
+                self.app.processEvents()
+
+                self.assertEqual(win.src_lang_seg.current_key(), 'ja')
+                self.assertEqual(win._top_src_lang_lbl.text(), tr('日语 JA'))
+                self.assertEqual(win._header_tagline_lbl.text(), tr('日语游戏实时原地翻译'))
+                self.assertEqual(
+                    win._home_hotkey_descs['clipboard_translate'].text(),
+                    tr('剪贴板翻译（中 -> 日）'),
+                )
+
+                # 切换至韩语：持久化 src_lang='ko'，绝不修改 active_game_pack，绝不清缓存
+                win.set_src_lang('ko', animate=False)
+                self.app.processEvents()
+                self.assertEqual(config['src_lang'], 'ko')
+                self.assertEqual(config['active_game_pack'], 'azur_promilia')
+                mock_cache_clear.assert_not_called()
+                mock_reset_ocr.assert_called()
+                mock_reset_dedup.assert_called()
+                mock_preload.assert_called()
+                self.assertEqual(win.src_lang_seg.current_key(), 'ko')
+                self.assertEqual(win._top_src_lang_lbl.text(), tr('韩语 KO'))
+                self.assertEqual(win._header_tagline_lbl.text(), tr('韩语游戏实时原地翻译'))
+                self.assertEqual(
+                    win._home_hotkey_descs['clipboard_translate'].text(),
+                    tr('剪贴板翻译（中 -> 韩）'),
+                )
+
+                # 性能页在韩语模式下显示韩语 PP-OCRv5 状态并禁用日文专用下拉框
+                sp = win.settings_panel
+                with patch('foxo.ui.settings_window.is_korean_rec_model_ready', return_value=True):
+                    sp._switch_tab('perf')
+                    self.app.processEvents()
+                    self.assertFalse(sp._jp_ui_model_combo.isEnabled())
+                    self.assertIn('韩语', sp._jp_ui_model_desc_label.text())
+                    self.assertIn('韩语 PP-OCRv5', sp._ocr_model_status_label.text())
+
+                # 快捷键页在韩语模式下同步展示中 -> 韩
+                sp._switch_tab('hotkeys')
+                self.app.processEvents()
+                self.assertEqual(
+                    sp._hotkey_rows['clipboard_translate']['name_lbl'].text(),
+                    tr('剪贴板翻译（中 -> 韩）'),
+                )
+
+                # 词库包 -> 制作词库页支持选择韩语并透传 src_lang='ko' 给外部 Skill 提示词与内置构建
+                sp._switch_tab('packs')
+                sp._on_packs_sub_tab_changed('create')
+                self.app.processEvents()
+                self.assertIsNotNone(sp._pack_src_lang_seg)
+                self.assertEqual(sp._pack_src_lang_seg.current_key(), 'ko')
+                sp._pack_src_lang_seg.set_current('ja', animate=False)
+                sp._on_pack_src_lang_changed('ja')
+                self.assertEqual(sp._get_pack_build_src_lang(), 'ja')
+                sp._pack_src_lang_seg.set_current('ko', animate=False)
+                sp._on_pack_src_lang_changed('ko')
+                self.assertEqual(sp._get_pack_build_src_lang(), 'ko')
+
+                sp._pack_game_name_edit.setText('아주르 프로밀리아')
+                with patch('foxo.ui.settings_window.build_external_pack_prompt', return_value=('PROMPT', 'azur_kr', 'x.json')) as mock_ext:
+                    sp._on_pack_build_mode_changed('external')
+                    self.app.processEvents()
+                self.assertEqual(mock_ext.call_args.kwargs.get('src_lang'), 'ko')
+
+                # 切回日语：恢复日文下拉框与中 -> 日标签，词库依旧不变
+                win.set_src_lang('ja', animate=False)
+                self.app.processEvents()
+                self.assertEqual(config['src_lang'], 'ja')
+                self.assertEqual(config['active_game_pack'], 'azur_promilia')
+                self.assertEqual(win._top_src_lang_lbl.text(), tr('日语 JA'))
+                self.assertEqual(win._header_tagline_lbl.text(), tr('日语游戏实时原地翻译'))
+                sp._switch_tab('perf')
+                self.app.processEvents()
+                self.assertTrue(sp._jp_ui_model_combo.isEnabled())
+                self.assertEqual(
+                    win._home_hotkey_descs['clipboard_translate'].text(),
+                    tr('剪贴板翻译（中 -> 日）'),
+                )
+        finally:
+            config['ocr_warmup'] = orig_warmup
+            with patch('foxo.config.save_config'):
+                set_language(orig_lang)
             if win is not None:
                 win.overlay.close()
                 win.close()

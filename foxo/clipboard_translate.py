@@ -16,7 +16,7 @@ import time
 from collections import OrderedDict
 from urllib.parse import urlparse
 
-from foxo.config import config, game_dict
+from foxo.config import config, game_dict, get_general_dict
 from foxo.game_pack import (
     _RE_HAS_KANA,
     _RE_PLACEHOLDER,
@@ -48,6 +48,7 @@ _BAILIAN_HOST_KEYWORDS = (
 )
 
 _RE_KANA_CHAR = re.compile(r'[\u3040-\u309F\u30A0-\u30FF\uFF66-\uFF9F]')
+_RE_HANGUL_CHAR = re.compile(r'[\uAC00-\uD7AF\u1100-\u11FF]')
 _RE_CJK_CHAR = re.compile(r'[\u4E00-\u9FFF\u3400-\u4DBF]')
 _RE_PURE_NUM_OR_PUNCT = re.compile(r'^[\d\s.,:%+\-/()（）\[\]{}!?！？~～・•·\-ー―_+=*#@$%^&\\|;:\'"<>`]+$')
 _RE_CHAT_PREFIX = re.compile(r'^(.{1,32}[:：]\s*)(.+)$', re.DOTALL)
@@ -250,8 +251,32 @@ def _looks_like_japanese(text: str) -> bool:
     return (kana_cnt / total) >= 0.25
 
 
-def validate_clipboard_input(text: str):
-    """校验剪贴板文本是否适合执行中译日翻译，返回 (ok, cleaned_text, reason_code)"""
+def resolve_clipboard_target_lang(cfg=None) -> str:
+    """解析剪贴板口语翻译的目标语言：自动跟随全局源语言（ja -> 中译日，ko -> 中译韩）"""
+    c = config if cfg is None else cfg
+    src = str(c.get('src_lang') or '').strip().lower()
+    if src in ('ja', 'ko'):
+        return src
+    dest = str(c.get('clipboard_dest_lang') or 'ja').strip().lower()
+    return dest if dest in ('ja', 'ko') else 'ja'
+
+
+def _looks_like_korean(text: str) -> bool:
+    """判断文本是否已是韩文（含足够谚文且非简体中文主导）"""
+    if not text:
+        return False
+    hangul_cnt = len(_RE_HANGUL_CHAR.findall(text))
+    if hangul_cnt < 2:
+        return False
+    cjk_cnt = len(_RE_CJK_CHAR.findall(text))
+    total = hangul_cnt + cjk_cnt
+    if total <= 0:
+        return False
+    return (hangul_cnt / total) >= 0.40
+
+
+def validate_clipboard_input(text: str, dest_lang: str = 'ja'):
+    """校验剪贴板文本是否适合执行中译日/中译韩翻译，返回 (ok, cleaned_text, reason_code)"""
     if not isinstance(text, str):
         return False, '', 'empty'
     cleaned = text.strip()
@@ -261,7 +286,11 @@ def validate_clipboard_input(text: str):
         return False, '', 'too_long'
     if is_recent_clipboard_output(cleaned):
         return False, '', 'already_translated'
-    if _looks_like_japanese(cleaned):
+    eff_dest = str(dest_lang or 'ja').strip().lower()
+    if eff_dest == 'ko':
+        if _looks_like_korean(cleaned):
+            return False, '', 'already_korean'
+    elif _looks_like_japanese(cleaned):
         return False, '', 'already_japanese'
     return True, cleaned, ''
 
@@ -281,14 +310,20 @@ def _is_valid_reverse_pair(zh_key: str, ja_val: str) -> bool:
     return True
 
 
-def build_reverse_glossary(pack=None, global_dict=None) -> dict:
-    """构建中文 -> 日文反向词库，优先级：游戏包 terms > 游戏包短名称 entries > 通用词典"""
+def build_reverse_glossary(pack=None, global_dict=None, target_lang: str = None) -> dict:
+    """构建中文 -> 日文/韩文反向词库，优先级：匹配语言的游戏包 terms > 短名称 entries > 对应语言通用词典"""
+    eff_target = str(target_lang or resolve_clipboard_target_lang()).strip().lower()
     if pack is None:
         try:
-            pack = pack_manager.get_active_pack()
+            pack = pack_manager.get_active_pack_for_lang(src_lang=eff_target)
         except Exception:
             pack = None
-    g_dict = game_dict if global_dict is None else global_dict
+    elif target_lang is not None and getattr(pack, 'src_lang', 'ja') != eff_target:
+        pack = None
+    if global_dict is None:
+        g_dict = get_general_dict('ko') if eff_target == 'ko' else game_dict
+    else:
+        g_dict = global_dict
 
     rev = {}
 
@@ -488,8 +523,37 @@ def resolve_clipboard_ai_config(cfg=None) -> dict:
 
 
 def build_clipboard_system_prompt(tone: str = 'polite', src: str = 'zh-CN', dest: str = 'ja') -> str:
-    """构造剪贴板中译日专用静态 System Prompt（按语气完全静态，吃满 Prompt Cache）"""
+    """构造剪贴板中译日 / 中译韩专用静态 System Prompt（按目标语言与语气完全静态，吃满 Prompt Cache）"""
     eff_tone = tone if tone in CLIPBOARD_TONES else 'polite'
+    eff_dest = str(dest or 'ja').strip().lower()
+
+    if eff_dest == 'ko':
+        if eff_tone == 'casual':
+            tone_rule = (
+                'Tone: Casual spoken Korean (반말) used with friends or guildmates in-game '
+                '(e.g. "잠깐만", "고마워!", "한 판 더 가자", "수고!"). '
+                'Keep it warm, natural, and concise.'
+            )
+        else:
+            tone_rule = (
+                'Tone: Natural, friendly polite Korean (해요체 / 존댓말) suited for random teammates / PUGs in-game '
+                '(e.g. "잘 부탁드립니다", "잠시만요~", "감사합니다!", "수고하셨습니다!"). '
+                'Be polite without sounding robotic or overly formal.'
+            )
+        lines = [
+            'You are a native Korean online-game player chatting in-game.',
+            'Translate the user\'s Simplified Chinese chat message into natural, idiomatic spoken Korean as typed by real Korean gamers.',
+            tone_rule,
+            'Rules:',
+            '1. Omit unnecessary pronouns such as 저는 / 당신은 unless genuinely needed for clarity.',
+            '2. Avoid stiff textbook phrasing and literal calques; use natural Korean gaming chat style.',
+            '3. Localize Chinese gaming slang naturally into Korean gamer expressions (e.g. 奶妈 -> 힐러, 拉怪 -> 어글/어그로, 挂机 -> 잠수/AFK, 掉线 -> 튕겼다, 卡了 -> 렉 걸려, 再开一把 -> 한 판 더, 大佬 -> 고수/고인물, 团灭 -> 전멸).',
+            '4. If a Glossary section is provided, strictly use those exact Korean game terms.',
+            '5. Preserve numbers, game abbreviations (HP, MP, DPS, Lv), emoticons, and emotional punctuation (~, !, ?).',
+            '6. Output ONLY the final Korean chat message ready to paste and send. No quotes, no romanization, no explanations.',
+        ]
+        return '\n'.join(lines)
+
     if eff_tone == 'casual':
         tone_rule = (
             'Tone: Casual spoken Japanese (タメ口) used with friends or guildmates in-game '
@@ -538,6 +602,7 @@ def _error_message_for_code(code: str) -> str:
         'too_long': tr('剪贴板文本过长（上限 {limit} 字），已跳过', limit=CLIPBOARD_MAX_CHARS),
         'already_translated': tr('当前剪贴板已是刚翻译好的内容'),
         'already_japanese': tr('当前剪贴板内容已是日文，已跳过'),
+        'already_korean': tr('当前剪贴板内容已是韩文，已跳过'),
         'cancelled': tr('已取消剪贴板翻译'),
     }
     return mapping.get(code, tr('剪贴板翻译失败'))
@@ -550,21 +615,22 @@ def translate_clipboard_text(
     cancel_event=None,
     reverse_glossary=None,
 ) -> dict:
-    """将剪贴板中文口语翻译为日语（不写入屏幕翻译 SQLite 缓存，成功后写入会话短暂回显直替表）"""
+    """将剪贴板中文口语翻译为当前游戏源语言（日语或韩语），不写入屏幕翻译 SQLite 缓存，成功后写入会话短暂回显直替表"""
     c = config if cfg is None else cfg
     eff_tone = str(tone or c.get('clipboard_tone', 'polite') or 'polite').strip().lower()
     if eff_tone not in CLIPBOARD_TONES:
         eff_tone = 'polite'
     src_lang = str(c.get('clipboard_src_lang', 'zh-CN') or 'zh-CN').strip()
-    dest_lang = str(c.get('clipboard_dest_lang', 'ja') or 'ja').strip()
+    dest_lang = resolve_clipboard_target_lang(c)
 
-    ok, cleaned, err_code = validate_clipboard_input(text)
+    ok, cleaned, err_code = validate_clipboard_input(text, dest_lang=dest_lang)
     if not ok:
         return {
             'ok': False,
             'translated': '',
             'original': cleaned,
             'source': '',
+            'dest_lang': dest_lang,
             'glossary_hits': 0,
             'borrowed_model': False,
             'error_code': err_code,
@@ -574,7 +640,7 @@ def translate_clipboard_text(
     use_glossary = bool(c.get('ai_use_glossary', True))
     rev_glossary = reverse_glossary
     if use_glossary and rev_glossary is None:
-        rev_glossary = build_reverse_glossary()
+        rev_glossary = build_reverse_glossary(target_lang=dest_lang)
 
     # 1. 整段精确命中词库专有名词时 0ms 直出
     if use_glossary and rev_glossary:
@@ -586,6 +652,7 @@ def translate_clipboard_text(
                 'translated': exact_hit,
                 'original': cleaned,
                 'source': 'glossary',
+                'dest_lang': dest_lang,
                 'glossary_hits': 1,
                 'borrowed_model': False,
                 'error_code': '',
@@ -797,6 +864,7 @@ def translate_clipboard_text(
         'translated': translated,
         'original': cleaned,
         'source': 'ai',
+        'dest_lang': dest_lang,
         'glossary_hits': len(glossary_items),
         'borrowed_model': ai_info['borrowed_model'],
         'error_code': '',

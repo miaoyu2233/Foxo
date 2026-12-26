@@ -208,4 +208,90 @@ class GamePackEngineTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun koreanModeUsesKoreanDictAndIsolatesLanguageMismatchedPacks() {
+        val jaPack = GamePack(
+            packId = "azur_promilia",
+            meta = GamePackMeta(id = "azur_promilia", name = "蓝色星原", srcLang = "ja"),
+            termsMap = mapOf("キボ" to "奇波", "HP" to "日服生命值"),
+            entriesList = listOf(
+                GamePackEntry(category = "ui", src = "設定", dst = "设置"),
+            ),
+        )
+        val koPack = GamePack(
+            packId = "azur_promilia_kr",
+            meta = GamePackMeta(id = "azur_promilia_kr", name = "蓝色星原（韩服）", srcLang = "ko"),
+            termsMap = mapOf("키보" to "奇波", "HP" to "韩服生命值"),
+            entriesList = listOf(
+                GamePackEntry(
+                    category = "skill",
+                    src = "공격력이 {0}% 상승하고 {1}초간 지속됩니다.",
+                    dst = "攻击力提升{0}%，持续{1}秒。",
+                ),
+            ),
+        )
+        val jaDict = mapOf("確認" to "确认", "ATK" to "日服攻击力")
+        val koDict = mapOf("설정" to "设置", "확인" to "确认", "ATK" to "韩服攻击力")
+
+        val manager = GamePackManager.fromRawPacks(
+            packs = mapOf("azur_promilia" to jaPack, "azur_promilia_kr" to koPack),
+            gameDict = jaDict,
+            gameDictKo = koDict,
+        )
+
+        // In ko mode with ja pack active: ja pack & ja dict MUST NOT match; ko dict MUST match
+        assertNull(manager.lookupGlossaryExact("キボ", "azur_promilia", srcLang = "ko"))
+        assertNull(manager.lookupGlossaryExact("確認", "azur_promilia", srcLang = "ko"))
+        assertNull(manager.lookupGlossaryExact("HP", "azur_promilia", srcLang = "ko"))
+        assertEquals("设置", manager.lookupGlossaryExact("설정", "azur_promilia", srcLang = "ko"))
+        assertEquals("韩服攻击力", manager.lookupGlossaryExact("ATK", "azur_promilia", srcLang = "ko"))
+        val koTermsWithJaPack = manager.getActiveTerms("azur_promilia", srcLang = "ko")
+        assertFalse(koTermsWithJaPack.containsKey("キボ"))
+        assertFalse(koTermsWithJaPack.containsKey("確認"))
+        assertEquals("设置", koTermsWithJaPack["설정"])
+
+        // In ja mode with ko pack active: ko pack & ko dict MUST NOT match; ja dict MUST match
+        assertNull(manager.lookupGlossaryExact("키보", "azur_promilia_kr", srcLang = "ja"))
+        assertNull(manager.lookupGlossaryExact("설정", "azur_promilia_kr", srcLang = "ja"))
+        assertEquals("确认", manager.lookupGlossaryExact("確認", "azur_promilia_kr", srcLang = "ja"))
+        assertEquals("日服攻击力", manager.lookupGlossaryExact("ATK", "azur_promilia_kr", srcLang = "ja"))
+
+        // In ko mode with ko pack active: terms, templates, and Korean set bonus prefix match cleanly
+        assertEquals("奇波", manager.lookupGlossaryExact("키보", "azur_promilia_kr", srcLang = "ko"))
+        assertEquals("韩服生命值", manager.lookupGlossaryExact("HP", "azur_promilia_kr", srcLang = "ko"))
+        assertEquals(
+            "2件套：攻击力提升15%，持续8秒。",
+            manager.lookupGlossaryExact(
+                "2세트 효과: 공격력이 15% 상승하고 8초간 지속됩니다.",
+                "azur_promilia_kr",
+                srcLang = "ko",
+            ),
+        )
+        // Leading Hangul syllable is never treated as icon noise, whereas stray non-Hangul icon is stripped
+        assertNull(stripLeadingIconNoiseCandidate("장비강화", srcLang = "ko"))
+        assertEquals("设置", manager.lookupGlossaryExact("★설정", "azur_promilia_kr", srcLang = "ko"))
+    }
+
+    @Test
+    fun realBundledGameDictKoLoadsAndIsolatesFromBuiltInJapanesePack() {
+        val packFile = resolveRepoFile("data/packs/azur_promilia.json")
+        val jaDictFile = resolveRepoFile("data/game_dict.json")
+        val koDictFile = resolveRepoFile("data/game_dict_ko.json")
+
+        val azurPack = GamePack.fromJson("azur_promilia", packFile.readText(Charsets.UTF_8))
+        val jaDict = GamePackManager.parseGameDictJson(jaDictFile.readText(Charsets.UTF_8))
+        val koDict = GamePackManager.parseGameDictJson(koDictFile.readText(Charsets.UTF_8))
+        assertTrue("Expected bundled game_dict_ko.json to have >= 200 entries, got ${koDict.size}", koDict.size >= 200)
+
+        val manager = GamePackManager.fromRawPacks(
+            packs = mapOf("azur_promilia" to azurPack),
+            gameDict = jaDict,
+            gameDictKo = koDict,
+        )
+        assertEquals("设置", manager.lookupGlossaryExact("설정", "azur_promilia", srcLang = "ko"))
+        assertEquals("确认", manager.lookupGlossaryExact("확인", "azur_promilia", srcLang = "ko"))
+        assertNull(manager.lookupGlossaryExact("キボ", "azur_promilia", srcLang = "ko"))
+        assertNotNull(manager.lookupGlossaryExact("キボ", "azur_promilia", srcLang = "ja"))
+    }
 }

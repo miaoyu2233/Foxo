@@ -360,6 +360,7 @@ class PackBuilder(
         enableSearch: Boolean = true,
         referenceText: String = "",
         mergeExisting: Boolean = true,
+        srcLangOverride: String? = null,
         cancelToken: CancelToken? = null,
         onProgress: ((step: Int, total: Int, stage: PackBuildStage, gameName: String, usage: PackBuildUsage) -> Unit)? = null,
     ): PackBuildResult {
@@ -376,7 +377,11 @@ class PackBuilder(
             throw IllegalArgumentException(prov.reason)
         }
 
-        val srcLang = settings.srcLang.ifBlank { "ja" }
+        val srcLang = FoxoSettings.normalizeSrcLang(srcLangOverride ?: settings.srcLang)
+        val isKorean = srcLang == "ko"
+        val srcLangName = if (isKorean) "Korean" else "Japanese"
+        val srcLangShort = if (isKorean) "KR" else "JP"
+        val titleFieldKey = if (isKorean) "ko_title" else "jp_title"
         val destLang = settings.destLang.ifBlank { "zh-CN" }
         val tierKey = if (tier.trim().lowercase() == "standard") "standard" else "core"
         val totalSteps = if (tierKey == "standard") 4 else 3
@@ -390,7 +395,7 @@ class PackBuilder(
         // Stage 1: Identify game metadata and official sources
         emit(1, PackBuildStage.S1_IDENTIFY)
         val sysS1 =
-            "You are a Japanese-to-Simplified-Chinese game localization researcher building a Foxo game pack. " +
+            "You are a $srcLangName-to-Simplified-Chinese game localization researcher building a Foxo game pack. " +
                 "Return ONLY a strict JSON object with no extra commentary."
         val userS1 = buildString {
             append("Game: ").append(gname).append('\n')
@@ -400,7 +405,7 @@ class PackBuilder(
             }
             append("Search and verify this game. Return ONLY this JSON object:\n")
             append("{\n")
-            append("  \"jp_title\": \"Original Japanese title\",\n")
+            append("  \"").append(titleFieldKey).append("\": \"Original ").append(srcLangName).append(" title\",\n")
             append("  \"zh_title\": \"Official or widely accepted Simplified Chinese title\",\n")
             append("  \"suggested_id\": \"lowercase_ascii_snake_case_id e.g. umamusume\",\n")
             append("  \"genre\": \"Game genre\",\n")
@@ -421,9 +426,13 @@ class PackBuilder(
         }
         usage += u1
 
-        val jpTitle = s1Data.optString("jp_title", "").trim().ifEmpty { gname }
+        val origTitle = s1Data.optString(titleFieldKey, "").trim()
+            .ifEmpty { s1Data.optString("orig_title", "").trim() }
+            .ifEmpty { s1Data.optString("jp_title", "").trim() }
+            .ifEmpty { s1Data.optString("ko_title", "").trim() }
+            .ifEmpty { gname }
         val zhTitle = s1Data.optString("zh_title", "").trim().ifEmpty { gname }
-        val displayName = if (jpTitle == zhTitle) zhTitle else "$zhTitle ($jpTitle)"
+        val displayName = if (origTitle == zhTitle) zhTitle else "$zhTitle ($origTitle)"
         val suggestedId = s1Data.optString("suggested_id", "").trim()
         val genre = s1Data.optString("genre", "").trim()
         val archetype = inferGameArchetype(s1Data.optString("archetype", ""), genre)
@@ -485,7 +494,7 @@ class PackBuilder(
         val termTarget = if (tierKey == "standard") "80-140" else "50-100"
         val (sysS2, s2Rules) = when (archetype) {
             "vn_gal" -> (
-                "You are a JP-to-ZH-CN visual novel / galgame localization expert building Foxo Game Pack terms. " +
+                "You are a $srcLangShort-to-ZH-CN visual novel / galgame localization expert building Foxo Game Pack terms. " +
                     "Focus on character names, nicknames, honorifics, schools, clubs, locations, and story lore. " +
                     "Do not invent combat stats, equipment, or currencies. Return ONLY strict JSON."
                 ) to (
@@ -494,7 +503,7 @@ class PackBuilder(
                     "3. Keep terms short (no full dialogue lines). Use official/accepted Simplified Chinese names; omit uncertain items."
                 )
             "slg_strategy" -> (
-                "You are a JP-to-ZH-CN strategy/SLG localization expert building Foxo Game Pack terms. " +
+                "You are a $srcLangShort-to-ZH-CN strategy/SLG localization expert building Foxo Game Pack terms. " +
                     "Focus on factions, units, buildings, tech, policies, resources, and core mechanics. Return ONLY strict JSON."
                 ) to (
                 "1. Focus on factions, units, buildings, tech/policies, resources, and core system terms.\n" +
@@ -502,7 +511,7 @@ class PackBuilder(
                     "3. Use official/Wiki Simplified Chinese names; omit uncertain items."
                 )
             "other" -> (
-                "You are a JP-to-ZH-CN game localization expert building Foxo Game Pack terms. " +
+                "You are a $srcLangShort-to-ZH-CN game localization expert building Foxo Game Pack terms. " +
                     "Include only verified proper nouns and core gameplay terms that actually exist in this game. " +
                     "Do not invent RPG equipment or skill terms. Return ONLY strict JSON."
                 ) to (
@@ -511,7 +520,7 @@ class PackBuilder(
                     "3. Use official/Wiki Simplified Chinese names; omit uncertain items."
                 )
             else -> (
-                "You are a JP-to-ZH-CN game localization expert building Foxo Game Pack terms. " +
+                "You are a $srcLangShort-to-ZH-CN game localization expert building Foxo Game Pack terms. " +
                     "Include only verified proper nouns (characters, lore, stats, combat mechanics, currencies). " +
                     "Never put long skill descriptions into terms. Return ONLY strict JSON."
                 ) to (
@@ -523,12 +532,12 @@ class PackBuilder(
 
         val userS2 = buildString {
             append("Game: ").append(displayName)
-            append(" (JP: ").append(jpTitle).append(", Genre: ").append(genre.ifEmpty { archetype }).append(")\n")
+            append(" (").append(srcLangShort).append(": ").append(origTitle).append(", Genre: ").append(genre.ifEmpty { archetype }).append(")\n")
             append("Target: ").append(termTarget).append(" verified proper nouns.\n")
             if (refSnippet.isNotEmpty()) {
                 append("Reference:\n").append(refSnippet).append('\n')
             }
-            append("Return ONLY JSON: {\"terms\": {\"Japanese term\": \"Simplified Chinese translation\", ...}}\n")
+            append("Return ONLY JSON: {\"terms\": {\"").append(srcLangName).append(" term\": \"Simplified Chinese translation\", ...}}\n")
             append("Rules:\n").append(s2Rules)
         }
 
@@ -564,7 +573,7 @@ class PackBuilder(
                     "Focus on save/load, backlog, auto/skip, CG/music gallery, config, and confirm prompts. Return ONLY strict JSON."
                 ) to (
                 "Generate 40-80 high-frequency VN/galgame UI labels, menus, settings, and confirm dialogs as JSON:\n" +
-                    "{\"entries\": [{\"category\": \"ui\", \"title\": \"note\", \"src\": \"Japanese text\", \"dst\": \"Simplified Chinese\"}]}\n" +
+                    "{\"entries\": [{\"category\": \"ui\", \"title\": \"note\", \"src\": \"$srcLangName text\", \"dst\": \"Simplified Chinese\"}]}\n" +
                     "Rules:\n" +
                     "1. Use category from: ui | system (save/load, quick save, backlog, gallery, auto/skip, audio/text settings, dialogs).\n" +
                     "2. Replace dynamic numbers with {0}, {1} with matching counts in src and dst.\n" +
@@ -575,7 +584,7 @@ class PackBuilder(
                     "Use {0}, {1} for dynamic numbers. Return ONLY strict JSON."
                 ) to (
                 "Generate 40-80 high-frequency SLG/strategy UI labels, commands, diplomacy/build/turn/resource prompts as JSON:\n" +
-                    "{\"entries\": [{\"category\": \"ui\", \"title\": \"note\", \"src\": \"Japanese text\", \"dst\": \"Simplified Chinese\"}]}\n" +
+                    "{\"entries\": [{\"category\": \"ui\", \"title\": \"note\", \"src\": \"$srcLangName text\", \"dst\": \"Simplified Chinese\"}]}\n" +
                     "Rules:\n" +
                     "1. Use category from: ui | system | other.\n" +
                     "2. Replace dynamic numbers with {0}, {1} with matching counts in src and dst.\n" +
@@ -586,7 +595,7 @@ class PackBuilder(
                     "Use {0}, {1} for dynamic numbers if present. Return ONLY strict JSON."
                 ) to (
                 "Generate 40-80 high-frequency menus, mode labels, settings, result screens, and system prompts as JSON:\n" +
-                    "{\"entries\": [{\"category\": \"ui\", \"title\": \"note\", \"src\": \"Japanese text\", \"dst\": \"Simplified Chinese\"}]}\n" +
+                    "{\"entries\": [{\"category\": \"ui\", \"title\": \"note\", \"src\": \"$srcLangName text\", \"dst\": \"Simplified Chinese\"}]}\n" +
                     "Rules:\n" +
                     "1. Use category from: ui | system | other.\n" +
                     "2. Replace dynamic numbers with {0}, {1} with matching counts in src and dst.\n" +
@@ -597,7 +606,7 @@ class PackBuilder(
                     "Use {0}, {1} for dynamic numbers with matching indices. Return ONLY strict JSON."
                 ) to (
                 "Generate 40-80 high-frequency UI buttons, menu titles, stat phrases, and status prompts as JSON:\n" +
-                    "{\"entries\": [{\"category\": \"ui\", \"title\": \"note\", \"src\": \"Japanese text\", \"dst\": \"Simplified Chinese\"}]}\n" +
+                    "{\"entries\": [{\"category\": \"ui\", \"title\": \"note\", \"src\": \"$srcLangName text\", \"dst\": \"Simplified Chinese\"}]}\n" +
                     "Rules:\n" +
                     "1. Use category from: ui | system | skill | equipment | item | dish | kibo.\n" +
                     "2. Replace dynamic numbers with {0}, {1} with matching counts in src and dst.\n" +
@@ -639,7 +648,7 @@ class PackBuilder(
                         "Do not invent RPG skills, equipment, or combat templates. Return ONLY strict JSON.",
                     "Verify online and generate 30-80 real route/chapter titles, recurring location plates, character profile tags, " +
                         "and fixed system/choice phrases as JSON:\n" +
-                        "{\"entries\": [{\"category\": \"story\", \"title\": \"note\", \"src\": \"Japanese text\", \"dst\": \"Simplified Chinese\"}]}\n" +
+                        "{\"entries\": [{\"category\": \"story\", \"title\": \"note\", \"src\": \"$srcLangName text\", \"dst\": \"Simplified Chinese\"}]}\n" +
                         "Rules:\n" +
                         "1. Use category from: story | location | character | dialogue | system | ui.\n" +
                         "2. Do not invent RPG equipment, skills, or numerical combat templates.\n" +
@@ -650,7 +659,7 @@ class PackBuilder(
                     "Build verified unit, building, tech, policy, and numerical panel templates for a strategy/SLG Foxo pack. " +
                         "Use {0}, {1} for numbers. Return ONLY strict JSON.",
                     "Verify online and generate 50-100 common unit/building/tech/policy names and numerical panel templates as JSON:\n" +
-                        "{\"entries\": [{\"category\": \"system\", \"title\": \"note\", \"src\": \"Japanese text\", \"dst\": \"Simplified Chinese\"}]}\n" +
+                        "{\"entries\": [{\"category\": \"system\", \"title\": \"note\", \"src\": \"$srcLangName text\", \"dst\": \"Simplified Chinese\"}]}\n" +
                         "Rules:\n" +
                         "1. Use category from: system | skill | equipment | item | other.\n" +
                         "2. Replace dynamic numbers (%, turns, yield) with {0}, {1} matching in src and dst.\n" +
@@ -661,7 +670,7 @@ class PackBuilder(
                     "Build verified recurring mode labels, stage/location names, and fixed gameplay/system entries " +
                         "for a Foxo Game Pack. Do not invent RPG equipment or skill templates. Return ONLY strict JSON.",
                     "Verify online and generate 30-80 real mode names, stage/location labels, judgment/achievement tags, or fixed prompts as JSON:\n" +
-                        "{\"entries\": [{\"category\": \"system\", \"title\": \"note\", \"src\": \"Japanese text\", \"dst\": \"Simplified Chinese\"}]}\n" +
+                        "{\"entries\": [{\"category\": \"system\", \"title\": \"note\", \"src\": \"$srcLangName text\", \"dst\": \"Simplified Chinese\"}]}\n" +
                         "Rules:\n" +
                         "1. Use category from: ui | system | story | location | other | item.\n" +
                         "2. Use {0}, {1} for dynamic numbers if present; do not invent nonexistent systems.\n" +
@@ -672,7 +681,7 @@ class PackBuilder(
                     "Build verified skill, equipment, and item direct-replacement entries for a Foxo Game Pack. " +
                         "Use {0}, {1} for numerical values. Return ONLY strict JSON.",
                     "Verify online and generate 50-100 common skill/equipment/item/trait names and numerical effect templates as JSON:\n" +
-                        "{\"entries\": [{\"category\": \"skill\", \"title\": \"note\", \"src\": \"Japanese text\", \"dst\": \"Simplified Chinese\"}]}\n" +
+                        "{\"entries\": [{\"category\": \"skill\", \"title\": \"note\", \"src\": \"$srcLangName text\", \"dst\": \"Simplified Chinese\"}]}\n" +
                         "Rules:\n" +
                         "1. Use category from: skill | anima | equipment | item | gift | dish | kibo | other.\n" +
                         "2. Replace dynamic numbers (%, sec, stacks) with {0}, {1} matching in src and dst.\n" +
@@ -808,8 +817,11 @@ class PackBuilder(
 
         // Stage 1: Search recent updates & missing sources
         emit(1, PackBuildStage.UPD_S1_SEARCH)
+        val isKorean = srcLang.equals("ko", ignoreCase = true)
+        val srcLangName = if (isKorean) "Korean" else "Japanese"
+        val srcLangShort = if (isKorean) "KR" else "JP"
         val sysS1 =
-            "You are a JP-to-ZH-CN game localization researcher performing an incremental update " +
+            "You are a $srcLangShort-to-ZH-CN game localization researcher performing an incremental update " +
                 "for an existing Foxo Game Pack. Return ONLY strict JSON."
         val userS1 = buildString {
             append("Pack: ").append(displayName).append(" (id=").append(pid).append(", ")
@@ -972,7 +984,7 @@ class PackBuilder(
             if (refSnippet.isNotEmpty()) {
                 append("Reference:\n").append(refSnippet).append('\n')
             }
-            append("Return ONLY JSON: {\"terms\": {\"New Japanese term\": \"Simplified Chinese translation\", ...}}\n")
+            append("Return ONLY JSON: {\"terms\": {\"New ").append(srcLangName).append(" term\": \"Simplified Chinese translation\", ...}}\n")
             append("Rules:\n")
             append("1. Output ONLY verified new characters, locations/factions, mechanics, or core proper nouns missing from the pack.\n")
             append("2. If none found, return {\"terms\": {}}. Never fabricate.")
@@ -1031,7 +1043,7 @@ class PackBuilder(
             if (refSnippet.isNotEmpty()) {
                 append("Reference:\n").append(refSnippet).append('\n')
             }
-            append("Return ONLY JSON: {\"entries\": [{\"category\": \"ui\", \"title\": \"note\", \"src\": \"Japanese text\", \"dst\": \"Simplified Chinese\"}]}\n")
+            append("Return ONLY JSON: {\"entries\": [{\"category\": \"ui\", \"title\": \"note\", \"src\": \"").append(srcLangName).append(" text\", \"dst\": \"Simplified Chinese\"}]}\n")
             append("Rules:\n1. ").append(s3Focus).append('\n')
             append("2. Match {0}, {1} placeholder counts in src and dst.\n")
             append("3. If none found, return {\"entries\": []}. Never fabricate.")
@@ -1448,7 +1460,11 @@ class PackBuilder(
                 for (i in 0 until rawEntries.length()) {
                     val item = rawEntries.optJSONObject(i) ?: continue
                     val src = (item.optString("src", "").ifBlank {
-                        item.optString("jp", "").ifBlank { item.optString("original", "") }
+                        item.optString("jp", "").ifBlank {
+                            item.optString("ko", "").ifBlank {
+                                item.optString("kr", "").ifBlank { item.optString("original", "") }
+                            }
+                        }
                     }).trim()
                     val dst = (item.optString("dst", "").ifBlank {
                         item.optString("zh", "").ifBlank { item.optString("translated", "") }

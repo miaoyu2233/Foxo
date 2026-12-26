@@ -486,7 +486,7 @@ def validate_and_normalize_pack_data(
         for item in raw_entries:
             if not isinstance(item, dict):
                 continue
-            src = str(item.get('src') or item.get('jp') or item.get('original') or '').strip()
+            src = str(item.get('src') or item.get('ko') or item.get('jp') or item.get('original') or '').strip()
             dst = str(item.get('dst') or item.get('zh') or item.get('translated') or '').strip()
             if not src or not dst or src == dst:
                 continue
@@ -639,19 +639,25 @@ def build_game_pack_with_ai(
             except Exception:
                 pass
 
+    src_lang_norm = str(src_lang or 'ja').strip().lower()
+    src_lang_name = 'Korean' if src_lang_norm == 'ko' else 'Japanese'
+    src_lang_short = 'KR' if src_lang_norm == 'ko' else 'JP'
+    pair_tag = 'KO-to-ZH-CN' if src_lang_norm == 'ko' else 'JP-to-ZH-CN'
+
     # Stage 1: 游戏信息探测与熟悉度评估
     _emit(1, tr('正在识别游戏信息与检索官方译名来源...'))
     sys_s1 = (
-        'You are a Japanese-to-Simplified-Chinese game localization researcher building a Foxo game pack. '
+        f'You are a {src_lang_name}-to-Simplified-Chinese game localization researcher building a Foxo game pack. '
         'Return ONLY a strict JSON object with no extra commentary.'
     )
+    title_key = 'orig_title' if src_lang_norm == 'ko' else 'jp_title'
     user_s1 = (
         f'Game: {gname}\n'
         f'Pair: {src_lang} -> {dest_lang}\n'
         + (f'Reference:\n{ref_snippet}\n' if ref_snippet else '')
         + 'Search and verify this game. Return ONLY this JSON object:\n'
         '{\n'
-        '  "jp_title": "Original Japanese title",\n'
+        f'  "{title_key}": "Original {src_lang_name} title",\n'
         '  "zh_title": "Official or widely accepted Simplified Chinese title",\n'
         '  "suggested_id": "lowercase_ascii_snake_case_id e.g. umamusume",\n'
         '  "genre": "Game genre",\n'
@@ -670,9 +676,9 @@ def build_game_pack_with_ai(
         return {'cancelled': True, 'partial_pack': None, 'usage': usage}
     _merge_usage(usage, u1)
 
-    jp_title = str(s1_data.get('jp_title') or gname).strip()
+    orig_title = str(s1_data.get('orig_title') or s1_data.get('ko_title') or s1_data.get('jp_title') or gname).strip()
     zh_title = str(s1_data.get('zh_title') or gname).strip()
-    display_name = zh_title if jp_title == zh_title else f'{zh_title} ({jp_title})'
+    display_name = zh_title if orig_title == zh_title else f'{zh_title} ({orig_title})'
     suggested_id = str(s1_data.get('suggested_id') or '').strip()
     genre = str(s1_data.get('genre') or '').strip()
     archetype = _infer_game_archetype(s1_data.get('archetype', ''), genre)
@@ -716,7 +722,7 @@ def build_game_pack_with_ai(
     term_target = '80-140' if tier_key == 'standard' else '50-100'
     if archetype == 'vn_gal':
         sys_s2 = (
-            'You are a JP-to-ZH-CN visual novel / galgame localization expert building Foxo Game Pack terms. '
+            f'You are a {pair_tag} visual novel / galgame localization expert building Foxo Game Pack terms. '
             'Focus on character names, nicknames, honorifics, schools, clubs, locations, and story lore. '
             'Do not invent combat stats, equipment, or currencies. Return ONLY strict JSON.'
         )
@@ -727,7 +733,7 @@ def build_game_pack_with_ai(
         )
     elif archetype == 'slg_strategy':
         sys_s2 = (
-            'You are a JP-to-ZH-CN strategy/SLG localization expert building Foxo Game Pack terms. '
+            f'You are a {pair_tag} strategy/SLG localization expert building Foxo Game Pack terms. '
             'Focus on factions, units, buildings, tech, policies, resources, and core mechanics. Return ONLY strict JSON.'
         )
         s2_rules = (
@@ -737,7 +743,7 @@ def build_game_pack_with_ai(
         )
     elif archetype == 'other':
         sys_s2 = (
-            'You are a JP-to-ZH-CN game localization expert building Foxo Game Pack terms. '
+            f'You are a {pair_tag} game localization expert building Foxo Game Pack terms. '
             'Include only verified proper nouns and core gameplay terms that actually exist in this game. '
             'Do not invent RPG equipment or skill terms. Return ONLY strict JSON.'
         )
@@ -748,7 +754,7 @@ def build_game_pack_with_ai(
         )
     else:
         sys_s2 = (
-            'You are a JP-to-ZH-CN game localization expert building Foxo Game Pack terms. '
+            f'You are a {pair_tag} game localization expert building Foxo Game Pack terms. '
             'Include only verified proper nouns (characters, lore, stats, combat mechanics, currencies). '
             'Never put long skill descriptions into terms. Return ONLY strict JSON.'
         )
@@ -759,10 +765,10 @@ def build_game_pack_with_ai(
         )
 
     user_s2 = (
-        f'Game: {display_name} (JP: {jp_title}, Genre: {genre or archetype})\n'
+        f'Game: {display_name} ({src_lang_short}: {orig_title}, Genre: {genre or archetype})\n'
         f'Target: {term_target} verified proper nouns.\n'
         + (f'Reference:\n{ref_snippet}\n' if ref_snippet else '')
-        + 'Return ONLY JSON: {"terms": {"Japanese term": "Simplified Chinese translation", ...}}\n'
+        + f'Return ONLY JSON: {{"terms": {{"{src_lang_name} term": "Simplified Chinese translation", ...}}}}\n'
         f'Rules:\n{s2_rules}'
     )
     try:
@@ -787,7 +793,7 @@ def build_game_pack_with_ai(
         )
         s3_body = (
             'Generate 40-80 high-frequency VN/galgame UI labels, menus, settings, and confirm dialogs as JSON:\n'
-            '{"entries": [{"category": "ui", "title": "note", "src": "Japanese text", "dst": "Simplified Chinese"}]}\n'
+            f'{{"entries": [{{"category": "ui", "title": "note", "src": "{src_lang_name} text", "dst": "Simplified Chinese"}}]}}\n'
             'Rules:\n'
             '1. Use category from: ui | system (save/load, quick save, backlog, gallery, auto/skip, audio/text settings, dialogs).\n'
             '2. Replace dynamic numbers with {0}, {1} with matching counts in src and dst.\n'
@@ -800,7 +806,7 @@ def build_game_pack_with_ai(
         )
         s3_body = (
             'Generate 40-80 high-frequency SLG/strategy UI labels, commands, diplomacy/build/turn/resource prompts as JSON:\n'
-            '{"entries": [{"category": "ui", "title": "note", "src": "Japanese text", "dst": "Simplified Chinese"}]}\n'
+            f'{{"entries": [{{"category": "ui", "title": "note", "src": "{src_lang_name} text", "dst": "Simplified Chinese"}}]}}\n'
             'Rules:\n'
             '1. Use category from: ui | system | other.\n'
             '2. Replace dynamic numbers with {0}, {1} with matching counts in src and dst.\n'
@@ -813,7 +819,7 @@ def build_game_pack_with_ai(
         )
         s3_body = (
             'Generate 40-80 high-frequency menus, mode labels, settings, result screens, and system prompts as JSON:\n'
-            '{"entries": [{"category": "ui", "title": "note", "src": "Japanese text", "dst": "Simplified Chinese"}]}\n'
+            f'{{"entries": [{{"category": "ui", "title": "note", "src": "{src_lang_name} text", "dst": "Simplified Chinese"}}]}}\n'
             'Rules:\n'
             '1. Use category from: ui | system | other.\n'
             '2. Replace dynamic numbers with {0}, {1} with matching counts in src and dst.\n'
@@ -826,7 +832,7 @@ def build_game_pack_with_ai(
         )
         s3_body = (
             'Generate 40-80 high-frequency UI buttons, menu titles, stat phrases, and status prompts as JSON:\n'
-            '{"entries": [{"category": "ui", "title": "note", "src": "Japanese text", "dst": "Simplified Chinese"}]}\n'
+            f'{{"entries": [{{"category": "ui", "title": "note", "src": "{src_lang_name} text", "dst": "Simplified Chinese"}}]}}\n'
             'Rules:\n'
             '1. Use category from: ui | system | skill | equipment | item | dish | kibo.\n'
             '2. Replace dynamic numbers with {0}, {1} with matching counts in src and dst.\n'
@@ -862,7 +868,7 @@ def build_game_pack_with_ai(
             s4_body = (
                 'Verify online and generate 30-80 real route/chapter titles, recurring location plates, character profile tags, '
                 'and fixed system/choice phrases as JSON:\n'
-                '{"entries": [{"category": "story", "title": "note", "src": "Japanese text", "dst": "Simplified Chinese"}]}\n'
+                f'{{"entries": [{{"category": "story", "title": "note", "src": "{src_lang_name} text", "dst": "Simplified Chinese"}}]}}\n'
                 'Rules:\n'
                 '1. Use category from: story | location | character | dialogue | system | ui.\n'
                 '2. Do not invent RPG equipment, skills, or numerical combat templates.\n'
@@ -876,7 +882,7 @@ def build_game_pack_with_ai(
             )
             s4_body = (
                 'Verify online and generate 50-100 common unit/building/tech/policy names and numerical panel templates as JSON:\n'
-                '{"entries": [{"category": "system", "title": "note", "src": "Japanese text", "dst": "Simplified Chinese"}]}\n'
+                f'{{"entries": [{{"category": "system", "title": "note", "src": "{src_lang_name} text", "dst": "Simplified Chinese"}}]}}\n'
                 'Rules:\n'
                 '1. Use category from: system | skill | equipment | item | other.\n'
                 '2. Replace dynamic numbers (%, turns, yield) with {0}, {1} matching in src and dst.\n'
@@ -890,7 +896,7 @@ def build_game_pack_with_ai(
             )
             s4_body = (
                 'Verify online and generate 30-80 real mode names, stage/location labels, judgment/achievement tags, or fixed prompts as JSON:\n'
-                '{"entries": [{"category": "system", "title": "note", "src": "Japanese text", "dst": "Simplified Chinese"}]}\n'
+                f'{{"entries": [{{"category": "system", "title": "note", "src": "{src_lang_name} text", "dst": "Simplified Chinese"}}]}}\n'
                 'Rules:\n'
                 '1. Use category from: ui | system | story | location | other | item.\n'
                 '2. Use {0}, {1} for dynamic numbers if present; do not invent nonexistent systems.\n'
@@ -904,7 +910,7 @@ def build_game_pack_with_ai(
             )
             s4_body = (
                 'Verify online and generate 50-100 common skill/equipment/item/trait names and numerical effect templates as JSON:\n'
-                '{"entries": [{"category": "skill", "title": "note", "src": "Japanese text", "dst": "Simplified Chinese"}]}\n'
+                f'{{"entries": [{{"category": "skill", "title": "note", "src": "{src_lang_name} text", "dst": "Simplified Chinese"}}]}}\n'
                 'Rules:\n'
                 '1. Use category from: skill | anima | equipment | item | gift | dish | kibo | other.\n'
                 '2. Replace dynamic numbers (%, sec, stacks) with {0}, {1} matching in src and dst.\n'
@@ -1037,9 +1043,12 @@ def update_game_pack_with_ai(
                 pass
 
     # Stage 1: 联网检索游戏新版本更新内容
+    src_lang_norm = str(src_lang or 'ja').strip().lower()
+    src_lang_name = 'Korean' if src_lang_norm == 'ko' else 'Japanese'
+    pair_tag = 'KO-to-ZH-CN' if src_lang_norm == 'ko' else 'JP-to-ZH-CN'
     _emit(1, tr('正在联网检索《{name}》近期更新内容与新增词条来源...', name=display_name))
     sys_s1 = (
-        'You are a JP-to-ZH-CN game localization researcher performing an incremental update '
+        f'You are a {pair_tag} game localization researcher performing an incremental update '
         'for an existing Foxo Game Pack. Return ONLY strict JSON.'
     )
     user_s1 = (
@@ -1153,7 +1162,7 @@ def update_game_pack_with_ai(
         f'Update summary: {update_summary or "Add new-version or missing core proper nouns"}\n'
         f'Existing terms sample (do not repeat): {existing_sample}\n'
         + (f'Reference:\n{ref_snippet}\n' if ref_snippet else '')
-        + 'Return ONLY JSON: {"terms": {"New Japanese term": "Simplified Chinese translation", ...}}\n'
+        + f'Return ONLY JSON: {{"terms": {{"New {src_lang_name} term": "Simplified Chinese translation", ...}}}}\n'
         'Rules:\n'
         '1. Output ONLY verified new characters, locations/factions, mechanics, or core proper nouns missing from the pack.\n'
         '2. If none found, return {"terms": {}}. Never fabricate.'
@@ -1209,7 +1218,7 @@ def update_game_pack_with_ai(
         f'Game: {display_name} (archetype={archetype})\n'
         f'Update summary: {update_summary or "Add new-version or missing direct-replacement entries"}\n'
         + (f'Reference:\n{ref_snippet}\n' if ref_snippet else '')
-        + 'Return ONLY JSON: {"entries": [{"category": "ui", "title": "note", "src": "Japanese text", "dst": "Simplified Chinese"}]}\n'
+        + f'Return ONLY JSON: {{"entries": [{{"category": "ui", "title": "note", "src": "{src_lang_name} text", "dst": "Simplified Chinese"}}]}}\n'
         f'Rules:\n1. {s3_focus}\n'
         '2. Match {0}, {1} placeholder counts in src and dst.\n'
         '3. If none found, return {"entries": []}. Never fabricate.'
@@ -1226,7 +1235,7 @@ def update_game_pack_with_ai(
         for item in s3_data['entries']:
             if not isinstance(item, dict):
                 continue
-            src = str(item.get('src') or item.get('jp') or item.get('original') or '').strip()
+            src = str(item.get('src') or item.get('ko') or item.get('jp') or item.get('original') or '').strip()
             norm_k = normalize_for_match(src) or src
             if src and norm_k not in existing_entry_norms:
                 new_entries.append(item)
@@ -1488,6 +1497,7 @@ def build_external_pack_prompt(
     today = datetime.date.today().isoformat()
     ref = str(reference_text or '').strip()
 
+    src_short = 'KR' if str(src_lang or 'ja').strip().lower() == 'ko' else 'JP'
     ref_block = f'\nReference / Wiki URLs:\n{ref}\n' if ref else ''
     prompt = (
         f'Use the Foxo Game Pack Builder skill to create a Foxo Game Pack for "{gname}" ({src_lang} -> {dest_lang}, translations in Simplified Chinese).\n\n'
@@ -1502,7 +1512,7 @@ def build_external_pack_prompt(
         f'- meta.updated_at: {today}\n'
         f'{ref_block}\n'
         'Requirements:\n'
-        '1. Read the skill file above first, then research official JP/ZH sources and Wikis to verify names and archetype (vn_gal / rpg_action / slg_strategy / other). Never fabricate entries.\n'
+        f'1. Read the skill file above first, then research official {src_short}/ZH sources and Wikis to verify names and archetype (vn_gal / rpg_action / slg_strategy / other). Never fabricate entries.\n'
         f'2. Write the completed UTF-8 JSON directly to {target_path} (create parent directories if needed).\n'
         '3. Validate JSON syntax, schema fields, and {0}/{1} placeholder parity before finishing. Do not print the entire JSON in chat; summarize the saved pack stats so I can click "Detect Packs" in Foxo.'
     )

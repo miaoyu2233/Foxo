@@ -7,14 +7,17 @@ data class CtcDecodeResult(
     val score: Float,
 )
 
-class JaCtcFilter(dictLines: List<String>) {
+class JaCtcFilter(
+    dictLines: List<String>,
+    applyJaMask: Boolean = true,
+) {
     private val characters: List<String> = buildList(dictLines.size + 2) {
         add("") // index 0: CTC blank
         addAll(dictLines)
         add(" ") // trailing space token matching RapidOCR CTCLabelDecode
     }
 
-    private val jaInvalidMask: BooleanArray? = buildMask(characters)
+    private val jaInvalidMask: BooleanArray? = if (applyJaMask) buildMask(characters) else null
 
     fun invalidCount(): Int = jaInvalidMask?.count { it } ?: 0
 
@@ -50,7 +53,7 @@ class JaCtcFilter(dictLines: List<String>) {
                     continue
                 }
                 val v = logits[base + c]
-                if (v > bestProb) {
+                if (!v.isNaN() && v > bestProb) {
                     bestProb = v
                     bestIdx = c
                 }
@@ -84,14 +87,14 @@ class JaCtcFilter(dictLines: List<String>) {
             }
         }
 
-        fun fromRawDictText(dictText: String): JaCtcFilter {
+        fun fromRawDictText(dictText: String, applyJaMask: Boolean = true): JaCtcFilter {
             val lines = dictText.split('\n').map { it.trimEnd('\r') }
             val trimmed = if (lines.isNotEmpty() && lines.last().isEmpty()) {
                 lines.dropLast(1)
             } else {
                 lines
             }
-            return JaCtcFilter(trimmed)
+            return JaCtcFilter(trimmed, applyJaMask = applyJaMask)
         }
 
         private fun buildMask(chars: List<String>): BooleanArray? {

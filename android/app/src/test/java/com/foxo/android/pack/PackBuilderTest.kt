@@ -877,4 +877,75 @@ class PackBuilderTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun buildKoreanPackUsesKoreanPromptsAndSavesKoSrcLang() {
+        val tempDir = Files.createTempDirectory("foxo_builder_ko").toFile()
+        try {
+            val responses = listOf(
+                200 to chatResponse(
+                    JSONObject()
+                        .put("ko_title", "아주르 프로밀리아")
+                        .put("zh_title", "蓝色星原：旅谣")
+                        .put("suggested_id", "azur_promilia_kr_custom")
+                        .put("genre", "액션 RPG")
+                        .put("archetype", "rpg_action")
+                        .put("familiarity", "high")
+                        .put("sources", JSONArray().put("https://azurpromilia.nexon.com/"))
+                        .put("description", "蓝色星原韩服核心术语与直替词库"),
+                ),
+                200 to chatResponse(
+                    JSONObject().put(
+                        "terms",
+                        JSONObject()
+                            .put("키보", "奇波")
+                            .put("성림자", "星临者"),
+                    ),
+                ),
+                200 to chatResponse(
+                    JSONObject().put(
+                        "entries",
+                        JSONArray()
+                            .put(JSONObject().put("category", "ui").put("title", "开始").put("src", "게임 시작").put("dst", "开始游戏"))
+                            .put(JSONObject().put("category", "skill").put("title", "攻击").put("src", "공격력이 {0}% 상승").put("dst", "攻击力提升{0}%")),
+                    ),
+                ),
+            )
+            val (client, recorded) = buildMockClient { idx, _ -> responses[idx] }
+            val mgr = GamePackManager.fromRawPacks(emptyMap(), emptyMap(), userPacksDir = tempDir)
+            val settings = FoxoSettings(
+                language = "zh",
+                srcLang = "ja",
+                translationMode = TranslationMode.ONLINE,
+                ai = AiConfig("https://api.deepseek.com/v1", "sk-mock", "deepseek-flash"),
+            )
+            val res = PackBuilder(client).buildGamePackWithAi(
+                gameName = "蓝色星原韩服",
+                settings = settings,
+                gamePackManager = mgr,
+                tier = "core",
+                srcLangOverride = "ko",
+            )
+
+            assertFalse(res.cancelled)
+            assertEquals("azur_promilia_kr_custom", res.packId)
+            val saved = mgr.getPack("azur_promilia_kr_custom")!!
+            assertEquals("ko", saved.meta.srcLang)
+            assertEquals("zh-CN", saved.meta.destLang)
+            assertTrue(saved.meta.name.contains("아주르 프로밀리아"))
+            assertEquals("奇波", mgr.lookupGlossaryExact("키보", "azur_promilia_kr_custom", srcLang = "ko"))
+            assertEquals("攻击力提升20%", mgr.lookupGlossaryExact("공격력이 20% 상승", "azur_promilia_kr_custom", srcLang = "ko"))
+            // Must NOT match when querying in ja mode
+            assertNull(mgr.lookupGlossaryExact("키보", "azur_promilia_kr_custom", srcLang = "ja"))
+
+            val s1Sys = recorded[0].body.getJSONArray("messages").getJSONObject(0).getString("content")
+            val s2User = recorded[1].body.getJSONArray("messages").getJSONObject(1).getString("content")
+            val s3User = recorded[2].body.getJSONArray("messages").getJSONObject(1).getString("content")
+            assertTrue(s1Sys.contains("Korean"))
+            assertTrue(s2User.contains("Korean term"))
+            assertTrue(s3User.contains("Korean text"))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }

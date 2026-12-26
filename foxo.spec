@@ -50,6 +50,9 @@ _BUNDLED_OCR_MODEL_WHITELIST = (
     'ch_PP-OCRv5_rec_mobile_fp16.onnx',
     'ppocrv5_dict.txt',
     'PP-OCRv6_medium_rec_ja_ui_fp16.onnx',
+    'korean_PP-OCRv5_rec_mobile.onnx',
+    'korean_PP-OCRv5_rec_mobile_fp16.onnx',
+    'ppocrv5_korean_dict.txt',
 )
 ocr_model_files = []
 _ocr_model_root = os.path.join(PROJ, 'models', 'ocr')
@@ -57,6 +60,9 @@ _required_jp_onnx = os.path.join(_ocr_model_root, 'ch_PP-OCRv5_rec_mobile.onnx')
 _required_v5_det_onnx = os.path.join(_ocr_model_root, 'ch_PP-OCRv5_det_mobile.onnx')
 _required_jp_dict = os.path.join(_ocr_model_root, 'ppocrv5_dict.txt')
 _required_v6_fp16_onnx = os.path.join(_ocr_model_root, 'PP-OCRv6_medium_rec_ja_ui_fp16.onnx')
+_required_ko_onnx = os.path.join(_ocr_model_root, 'korean_PP-OCRv5_rec_mobile.onnx')
+_required_ko_fp16_onnx = os.path.join(_ocr_model_root, 'korean_PP-OCRv5_rec_mobile_fp16.onnx')
+_required_ko_dict = os.path.join(_ocr_model_root, 'ppocrv5_korean_dict.txt')
 if os.environ.get('FOXO_ALLOW_MISSING_OCR_MODEL') != '1':
     if not (os.path.isfile(_required_jp_onnx) and os.path.getsize(_required_jp_onnx) >= 1_000_000):
         raise FileNotFoundError(
@@ -77,6 +83,21 @@ if os.environ.get('FOXO_ALLOW_MISSING_OCR_MODEL') != '1':
         raise FileNotFoundError(
             f'缺少预置 PP-OCRv6 medium FP16 日文识别模型或文件不完整: {_required_v6_fp16_onnx}。'
             '请确保 PP-OCRv6_medium_rec_ja_ui_fp16.onnx 存在于 models/ocr/ 后再打包（或设置 FOXO_ALLOW_MISSING_OCR_MODEL=1 跳过检查）。'
+        )
+    if not (os.path.isfile(_required_ko_onnx) and os.path.getsize(_required_ko_onnx) >= 1_000_000):
+        raise FileNotFoundError(
+            f'缺少预置韩文 PP-OCRv5 识别模型或文件不完整: {_required_ko_onnx}。'
+            '请确保 korean_PP-OCRv5_rec_mobile.onnx 存在于 models/ocr/ 后再打包（或设置 FOXO_ALLOW_MISSING_OCR_MODEL=1 跳过检查）。'
+        )
+    if not (os.path.isfile(_required_ko_fp16_onnx) and os.path.getsize(_required_ko_fp16_onnx) >= 500_000):
+        raise FileNotFoundError(
+            f'缺少预置韩文 PP-OCRv5 FP16 识别模型或文件不完整: {_required_ko_fp16_onnx}。'
+            '请确保 korean_PP-OCRv5_rec_mobile_fp16.onnx 存在于 models/ocr/ 后再打包（或设置 FOXO_ALLOW_MISSING_OCR_MODEL=1 跳过检查）。'
+        )
+    if not (os.path.isfile(_required_ko_dict) and os.path.getsize(_required_ko_dict) > 0):
+        raise FileNotFoundError(
+            f'缺少预置韩文 PP-OCRv5 识别词典: {_required_ko_dict}。'
+            '请确保 ppocrv5_korean_dict.txt 存在于 models/ocr/ 后再打包（或设置 FOXO_ALLOW_MISSING_OCR_MODEL=1 跳过检查）。'
         )
 
 if os.path.isdir(_ocr_model_root):

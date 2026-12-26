@@ -31,6 +31,8 @@ PACK_BUILDER_SKILL_FILE = os.path.join(SKILLS_DIR, 'foxo-game-pack-builder', 'SK
 
 CONFIG_FILE = os.path.join(APP_DIR, 'config.json')
 DEFAULT_DICT_FILE = os.path.join(DATA_DIR, 'game_dict.json')
+GAME_DICT_KO_FILE = os.path.join(DATA_DIR, 'game_dict_ko.json')
+SUPPORTED_SRC_LANGS = ('ja', 'ko')
 
 
 def _ensure_user_data_seeded():
@@ -274,7 +276,8 @@ def load_config():
                     merged['translation_source'] = 'ai'
                 merged['first_run_completed'] = True
                 merged['language'] = 'zh'
-                merged['src_lang'] = 'ja'
+                if merged.get('src_lang') not in SUPPORTED_SRC_LANGS:
+                    merged['src_lang'] = 'ja'
                 merged['dest_lang'] = 'zh-CN'
                 if merged.get('settings_mode') not in ('simple', 'pro'):
                     merged['settings_mode'] = 'simple'
@@ -366,9 +369,34 @@ def save_game_dict(d):
     _atomic_write_json(DEFAULT_DICT_FILE, d)
 
 
+def load_game_dict_ko():
+    if os.path.exists(GAME_DICT_KO_FILE):
+        try:
+            with open(GAME_DICT_KO_FILE, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+                if isinstance(data, dict):
+                    return data
+        except Exception:
+            pass
+    return {}
+
+
+def save_game_dict_ko(d):
+    os.makedirs(DATA_DIR, exist_ok=True)
+    _atomic_write_json(GAME_DICT_KO_FILE, d)
+
+
+def get_general_dict(src_lang=None):
+    eff = src_lang if src_lang is not None else config.get('src_lang', 'ja')
+    if str(eff or '').strip().lower() == 'ko':
+        return game_dict_ko
+    return game_dict
+
+
 # ============================================================
 # 全局状态
 # ============================================================
 
 config = load_config()
 game_dict = load_game_dict()
+game_dict_ko = load_game_dict_ko()

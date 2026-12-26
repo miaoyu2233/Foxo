@@ -14,6 +14,13 @@ PPOCR_V5_REC_ONNX_NAME = 'ch_PP-OCRv5_rec_mobile.onnx'
 PPOCR_V5_REC_FP16_ONNX_NAME = 'ch_PP-OCRv5_rec_mobile_fp16.onnx'
 PPOCR_V5_DICT_NAME = 'ppocrv5_dict.txt'
 
+PPOCR_V5_KOREAN_REC_ONNX_NAME = 'korean_PP-OCRv5_rec_mobile.onnx'
+PPOCR_V5_KOREAN_REC_FP16_ONNX_NAME = 'korean_PP-OCRv5_rec_mobile_fp16.onnx'
+PPOCR_V5_KOREAN_DICT_NAME = 'ppocrv5_korean_dict.txt'
+KOREAN_REC_ONNX_SHA256 = 'cd6e2ea50f6943ca7271eb8c56a877a5a90720b7047fe9c41a2e541a25773c9b'
+KOREAN_REC_FP16_ONNX_SHA256 = '9515813c32c3e0c8f7b28af3b8a4add06077a071db130a4b8afc9a5787d37229'
+KOREAN_DICT_SHA256 = 'a88071c68c01707489baa79ebe0405b7beb5cca229f4fc94cc3ef992328802d7'
+
 JAPAN_REC_ONNX_NAME = 'japan_PP-OCRv4_rec_mobile.onnx'
 JAPAN_REC_FP16_ONNX_NAME = 'japan_PP-OCRv4_rec_mobile_fp16.onnx'
 DET_FP16_ONNX_NAME = 'ch_PP-OCRv4_det_infer_fp16.onnx'
@@ -45,6 +52,14 @@ JAPAN_REC_ONNX_URLS = (
 JAPAN_REC_DICT_URLS = (
     'https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/master/paddle/PP-OCRv4/rec/japan_PP-OCRv4_rec_mobile/japan_dict.txt',
     'https://huggingface.co/DjB314/RapidOCR/resolve/main/paddle/PP-OCRv4/rec/japan_PP-OCRv4_rec_mobile/japan_dict.txt',
+)
+KOREAN_REC_ONNX_URLS = (
+    'https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/master/onnx/PP-OCRv5/rec/korean_PP-OCRv5_rec_mobile.onnx',
+    'https://huggingface.co/ogkalu/ppocr-v5-onnx/resolve/main/korean_PP-OCRv5_rec_mobile_infer.onnx',
+)
+KOREAN_DICT_URLS = (
+    'https://www.modelscope.cn/models/RapidAI/RapidOCR/resolve/master/paddle/PP-OCRv5/rec/korean_PP-OCRv5_rec_mobile/ppocrv5_korean_dict.txt',
+    'https://huggingface.co/ogkalu/ppocr-v5-onnx/resolve/main/ppocrv5_korean_dict.txt',
 )
 
 
@@ -263,6 +278,56 @@ def get_active_ocr_model_version() -> str:
 def is_japan_rec_model_ready() -> bool:
     """判断本地日文增强识别模型是否已就绪"""
     return get_japan_rec_model_paths()[0] is not None
+
+
+def get_korean_rec_model_paths():
+    """查找本地或内置打包目录中的韩文 PP-OCRv5 识别模型，优先 FP32（CPU 更快）并回退 Mixed FP16，返回 (onnx_path, dict_path_or_None)"""
+    dirs = list(_iter_ocr_model_dirs())
+    dict_path = None
+    for folder in dirs:
+        cand_dict = os.path.join(folder, PPOCR_V5_KOREAN_DICT_NAME)
+        try:
+            if os.path.isfile(cand_dict) and os.path.getsize(cand_dict) > 0:
+                dict_path = cand_dict
+                break
+        except OSError:
+            continue
+
+    for rec_name, min_bytes in (
+        (PPOCR_V5_KOREAN_REC_ONNX_NAME, JAPAN_REC_MIN_BYTES),
+        (PPOCR_V5_KOREAN_REC_FP16_ONNX_NAME, FP16_MIN_BYTES),
+    ):
+        for folder in dirs:
+            onnx_path = os.path.join(folder, rec_name)
+            try:
+                if os.path.isfile(onnx_path) and os.path.getsize(onnx_path) >= min_bytes:
+                    local_dict = os.path.join(folder, PPOCR_V5_KOREAN_DICT_NAME)
+                    valid_dict = (
+                        local_dict
+                        if os.path.isfile(local_dict) and os.path.getsize(local_dict) > 0
+                        else dict_path
+                    )
+                    return onnx_path, valid_dict
+            except OSError:
+                continue
+    return None, None
+
+
+def get_korean_rec_fp16_path():
+    """查找本地或内置打包目录中的韩文 PP-OCRv5 Mixed FP16 识别模型（DirectML 优先使用）"""
+    for folder in _iter_ocr_model_dirs():
+        p = os.path.join(folder, PPOCR_V5_KOREAN_REC_FP16_ONNX_NAME)
+        try:
+            if os.path.isfile(p) and os.path.getsize(p) >= FP16_MIN_BYTES:
+                return p
+        except OSError:
+            continue
+    return None
+
+
+def is_korean_rec_model_ready() -> bool:
+    """判断本地韩文 PP-OCRv5 识别模型是否已就绪"""
+    return get_korean_rec_model_paths()[0] is not None
 
 
 def get_fp16_sibling_path(onnx_path: str) -> str:

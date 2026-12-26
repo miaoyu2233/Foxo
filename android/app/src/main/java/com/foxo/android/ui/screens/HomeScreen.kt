@@ -371,6 +371,25 @@ fun HomeScreen(
                 FoxoSectionDivider(title = strings.sectionQuickControls)
                 FoxoCard {
                     Text(
+                        text = strings.labelSrcLang,
+                        color = FoxoColors.TextSecondary,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    FoxoSegmentedControl(
+                        options = listOf(
+                            "ja" to strings.srcLangJa,
+                            "ko" to strings.srcLangKo,
+                        ),
+                        selectedKey = FoxoSettings.normalizeSrcLang(settings.srcLang),
+                        onSelect = { key ->
+                            onUpdateSettings(settings.copy(srcLang = FoxoSettings.normalizeSrcLang(key)))
+                        },
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
                         text = strings.labelTranslationMode,
                         color = FoxoColors.TextSecondary,
                         fontSize = 12.sp,

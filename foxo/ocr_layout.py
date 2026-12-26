@@ -62,7 +62,7 @@ def _split_dense_horizontal_box(box, text, conf, word_boxes, words, src_lang='ja
     x1, y1, x2, y2, w, h = _box_rect(box)
     if w < h * 2.5 or len(words) < 4:
         return [(box, text, conf, False, box)]
-    if lookup_glossary_fast(str(text).strip(), allow_leading_strip=False) is not None:
+    if lookup_glossary_fast(str(text).strip(), allow_leading_strip=False, src_lang=src_lang) is not None:
         return [(box, text, conf, False, box)]
 
     tb = _tighten_rapidocr_box(box)
@@ -99,8 +99,7 @@ def _split_dense_horizontal_box(box, text, conf, word_boxes, words, src_lang='ja
         had_sp = tokens[k][3]
         gap = gaps[k - 1]
         both_cjk = bool(
-            (_re_japanese_full.match(c_left) or _re_korean.match(c_left))
-            and (_re_japanese_full.match(c_right) or _re_korean.match(c_right))
+            _re_japanese_full.match(c_left) and _re_japanese_full.match(c_right)
         )
         if c_left in _TRAILING_SPACE_PUNCT or c_right in _LEADING_SPACE_PUNCT:
             req_gap = max(tight_h * 1.35, char_w * 1.55)
@@ -152,8 +151,8 @@ def _split_dense_horizontal_box(box, text, conf, word_boxes, words, src_lang='ja
                     continue
                 left_t = ''.join(t[0] for t in tokens[s0:k])
                 right_t = ''.join(t[0] for t in tokens[k:s1])
-                left_gloss = lookup_glossary_fast(left_t, allow_leading_strip=False) is not None
-                right_gloss = lookup_glossary_fast(right_t, allow_leading_strip=False) is not None
+                left_gloss = lookup_glossary_fast(left_t, allow_leading_strip=False, src_lang=src_lang) is not None
+                right_gloss = lookup_glossary_fast(right_t, allow_leading_strip=False, src_lang=src_lang) is not None
                 has_gloss = left_gloss or right_gloss
                 script_jump = (
                     (bool(_re_kata.match(c_left)) and bool(_re_kanji.match(c_right)))
@@ -210,7 +209,15 @@ def _split_dense_horizontal_box(box, text, conf, word_boxes, words, src_lang='ja
     for bi in range(len(bounds) - 1):
         s0, s1 = bounds[bi], bounds[bi + 1]
         seg_toks = tokens[s0:s1]
-        seg_text = ''.join(t[0] for t in seg_toks)
+        if src_lang == 'ko':
+            seg_parts = []
+            for ti, tok in enumerate(seg_toks):
+                if ti > 0 and tok[3]:
+                    seg_parts.append(' ')
+                seg_parts.append(tok[0])
+            seg_text = ''.join(seg_parts)
+        else:
+            seg_text = ''.join(t[0] for t in seg_toks)
         sx1 = seg_toks[0][1]
         sx2 = seg_toks[-1][2]
         pad_l = min(2.5, max(0.0, (sx1 - tokens[s0 - 1][2]) * 0.35)) if s0 > 0 else max(0.0, min(2.5, sx1 - x1))
@@ -577,12 +584,21 @@ def _merge_same_row_fragments(boxes_texts, src_lang='ja'):
                 cur_t = it['text'].strip()
                 is_cont = bool(_re_row_cont_start.match(cur_t))
                 if not is_cont:
-                    if (len(prev_t) <= 6 and len(cur_t) <= 6
-                            and (lookup_glossary_fast(prev_t, allow_leading_strip=False) is not None
-                                 or lookup_glossary_fast(cur_t, allow_leading_strip=False) is not None)):
+                    gloss_btn_gap = max(6.0, max_h * 0.42) if src_lang == 'ko' else max(3.0, max_h * 0.15)
+                    combined_ko_hit = (
+                        src_lang == 'ko'
+                        and lookup_glossary_fast(f'{prev_t} {cur_t}', allow_leading_strip=False, src_lang='ko') is not None
+                    )
+                    if (not combined_ko_hit
+                            and gap_x >= gloss_btn_gap
+                            and len(prev_t) <= 6 and len(cur_t) <= 6
+                            and (lookup_glossary_fast(prev_t, allow_leading_strip=False, src_lang=src_lang) is not None
+                                 or lookup_glossary_fast(cur_t, allow_leading_strip=False, src_lang=src_lang) is not None)):
                         continue
                     # 两个相邻短 UI 按钮（2~4 字且非假名/标点续接）即使无词库包也不得跨空隙误合
-                    if (gap_x >= max(3.5, max_h * 0.18)
+                    short_btn_gap = max(6.0, max_h * 0.42) if src_lang == 'ko' else max(3.5, max_h * 0.18)
+                    if (not combined_ko_hit
+                            and gap_x >= short_btn_gap
                             and 2 <= len(prev_t) <= 4 and 2 <= len(cur_t) <= 4):
                         continue
             if gap_x > max_h * 0.25:
@@ -590,13 +606,13 @@ def _merge_same_row_fragments(boxes_texts, src_lang='ja'):
                 cur_t = it['text'].strip()
                 is_cont = bool(_re_row_cont_start.match(cur_t))
                 if not is_cont:
-                    if len(prev_t) <= 6 and lookup_glossary_fast(prev_t, allow_leading_strip=False) is not None:
+                    if src_lang != 'ko' and len(prev_t) <= 6 and lookup_glossary_fast(prev_t, allow_leading_strip=False, src_lang=src_lang) is not None:
                         continue
-                    if len(prev_t) <= 6 and len(cur_t) <= 6:
+                    if src_lang != 'ko' and len(prev_t) <= 6 and len(cur_t) <= 6:
                         continue
                     if prev_t and prev_t[-1] in '。！？.!?」』】':
                         continue
-                    if len(prev_t) < 8:
+                    if src_lang != 'ko' and len(prev_t) < 8:
                         continue
                 elif prev_t and prev_t[-1] in '。！？.!?」』】' and cur_t and cur_t[0] not in '。、，．！？!?,.;:：；)）]】%％(（':
                     continue
@@ -609,12 +625,18 @@ def _merge_same_row_fragments(boxes_texts, src_lang='ja'):
             prev_t = best_row['text']
             cur_t = it['text']
             gap_x = it['x1'] - best_row['x2']
-            if (prev_t and cur_t and gap_x > 1.0
-                    and ord(prev_t[-1]) < 128 and prev_t[-1].isalnum()
-                    and ord(cur_t[0]) < 128 and cur_t[0].isalnum()):
-                best_row['text'] = prev_t + ' ' + cur_t
-            else:
-                best_row['text'] = prev_t + cur_t
+            min_h_join = max(1.0, min(it['h'], best_row['h']))
+            need_space = (
+                prev_t and cur_t and gap_x > 1.0
+                and ord(prev_t[-1]) < 128 and prev_t[-1].isalnum()
+                and ord(cur_t[0]) < 128 and cur_t[0].isalnum()
+            )
+            if (not need_space and src_lang == 'ko' and prev_t and cur_t
+                    and gap_x > max(1.5, min_h_join * 0.12)
+                    and prev_t[-1] not in _LEADING_SPACE_PUNCT
+                    and cur_t[0] not in _TRAILING_SPACE_PUNCT):
+                need_space = True
+            best_row['text'] = (prev_t + ' ' + cur_t) if need_space else (prev_t + cur_t)
             best_row['x1'] = min(best_row['x1'], it['x1'])
             best_row['y1'] = min(best_row['y1'], it['y1'])
             best_row['x2'] = max(best_row['x2'], it['x2'])
@@ -631,8 +653,8 @@ def _merge_same_row_fragments(boxes_texts, src_lang='ja'):
     ]
 
 
-def _merge_lines_into_paragraphs(boxes_texts):
-    """将相邻多行文本合并为段落 - 支持日文/中文/英文自适应相对行距"""
+def _merge_lines_into_paragraphs(boxes_texts, src_lang=None):
+    """将相邻多行文本合并为段落 - 支持日文/韩文/中文/英文自适应相对行距"""
     if len(boxes_texts) <= 1:
         return [(boxes_texts[0][0], boxes_texts[0][1], [0])] if boxes_texts else []
 
@@ -869,10 +891,19 @@ def _merge_lines_into_paragraphs(boxes_texts):
                     parts.append(t)
                 else:
                     prev_t = parts[-1]
-                    # 仅 ASCII 字母/数字衔接时加空格，CJK 行直接拼接
-                    if (prev_t and t
-                            and ord(prev_t[-1]) < 128 and prev_t[-1].isalnum()
-                            and ord(t[0]) < 128 and t[0].isalnum()):
+                    # ASCII 字母/数字及韩文跨行衔接时保留空格，中日文行直接拼接
+                    ascii_join = (
+                        prev_t and t
+                        and ord(prev_t[-1]) < 128 and prev_t[-1].isalnum()
+                        and ord(t[0]) < 128 and t[0].isalnum()
+                    )
+                    ko_join = (
+                        prev_t and t
+                        and (src_lang == 'ko' or (_re_korean.search(prev_t[-1]) and _re_korean.search(t[0])))
+                        and prev_t[-1] not in _LEADING_SPACE_PUNCT
+                        and t[0] not in _TRAILING_SPACE_PUNCT
+                    )
+                    if ascii_join or ko_join:
                         parts.append(' ' + t)
                     else:
                         parts.append(t)

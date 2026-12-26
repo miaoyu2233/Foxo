@@ -190,6 +190,7 @@ data class FoxoSettings(
             turboChunkSize = ai.turboChunkSize.coerceIn(1, 12),
         ),
         packFuzzyThreshold = packFuzzyThreshold.coerceIn(50, 100),
+        srcLang = normalizeSrcLang(srcLang),
         opacityPercent = opacityPercent.coerceIn(30, 80),
         borderRadiusDp = borderRadiusDp.coerceIn(0, 16),
         longPressMs = longPressMs.coerceIn(600L, 3500L),
@@ -235,6 +236,13 @@ data class FoxoSettings(
     }
 
     companion object {
+        val SUPPORTED_SRC_LANGS: Set<String> = setOf("ja", "ko")
+
+        fun normalizeSrcLang(raw: String?): String {
+            val v = raw?.trim()?.lowercase().orEmpty()
+            return if (v in SUPPORTED_SRC_LANGS) v else "ja"
+        }
+
         fun fromJsonString(raw: String?): FoxoSettings {
             if (raw.isNullOrBlank()) return FoxoSettings()
             return try {
@@ -260,7 +268,7 @@ data class FoxoSettings(
                     ),
                     activeGamePack = root.optString("active_game_pack", defaults.activeGamePack),
                     packFuzzyThreshold = root.optInt("pack_fuzzy_threshold", defaults.packFuzzyThreshold),
-                    srcLang = root.optString("src_lang", defaults.srcLang),
+                    srcLang = normalizeSrcLang(root.optString("src_lang", defaults.srcLang)),
                     destLang = root.optString("dest_lang", defaults.destLang),
                     regionRect = RegionRect.fromJson(root.optJSONObject("region_rect")),
                     regionOverlayAbove = root.optBoolean("region_overlay_above", defaults.regionOverlayAbove),

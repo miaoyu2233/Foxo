@@ -143,6 +143,11 @@ abstract class SyncSharedFoxoAssetsTask : DefaultTask() {
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val gameDictFile: RegularFileProperty
 
+    @get:InputFile
+    @get:Optional
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val gameDictKoFile: RegularFileProperty
+
     @get:InputDirectory
     @get:Optional
     @get:PathSensitive(PathSensitivity.RELATIVE)
@@ -185,14 +190,21 @@ abstract class SyncSharedFoxoAssetsTask : DefaultTask() {
         if (gameDict != null && gameDict.isFile) {
             gameDict.copyTo(outDataDir.resolve("game_dict.json"), overwrite = true)
         }
+        val gameDictKo = gameDictKoFile.orNull?.asFile
+        if (gameDictKo != null && gameDictKo.isFile) {
+            gameDictKo.copyTo(outDataDir.resolve("game_dict_ko.json"), overwrite = true)
+        }
 
         val packsSrc = packsDir.orNull?.asFile
         if (packsSrc != null && packsSrc.isDirectory) {
             val packsDst = outDataDir.resolve("packs").apply { mkdirs() }
-            packsSrc.listFiles { f -> f.isFile && f.extension.equals("json", ignoreCase = true) }
-                ?.forEach { jsonFile ->
-                    jsonFile.copyTo(packsDst.resolve(jsonFile.name), overwrite = true)
-                }
+            packsSrc.listFiles { f ->
+                f.isFile &&
+                    f.extension.equals("json", ignoreCase = true) &&
+                    !f.name.equals("azur_promilia_kr.json", ignoreCase = true)
+            }?.forEach { jsonFile ->
+                jsonFile.copyTo(packsDst.resolve(jsonFile.name), overwrite = true)
+            }
         }
 
         val legalDst = outDir.resolve("legal").apply { mkdirs() }
@@ -208,7 +220,9 @@ abstract class SyncSharedFoxoAssetsTask : DefaultTask() {
         val requiredModels = listOf(
             "ch_PP-OCRv5_det_mobile.onnx",
             "ch_PP-OCRv5_rec_mobile_fp16.onnx",
-            "ppocrv5_dict.txt"
+            "ppocrv5_dict.txt",
+            "korean_PP-OCRv5_rec_mobile_fp16.onnx",
+            "ppocrv5_korean_dict.txt",
         )
         val outModelsDir = outDir.resolve("models/ocr").apply { mkdirs() }
         val srcModelsDir = modelsOcrDir.orNull?.asFile
@@ -244,6 +258,10 @@ androidComponents {
             val gameDict = repoRoot.resolve("data/game_dict.json")
             if (gameDict.isFile) {
                 gameDictFile.set(gameDict)
+            }
+            val gameDictKo = repoRoot.resolve("data/game_dict_ko.json")
+            if (gameDictKo.isFile) {
+                gameDictKoFile.set(gameDictKo)
             }
             val packs = repoRoot.resolve("data/packs")
             if (packs.isDirectory) {

@@ -113,6 +113,20 @@ _TRANSLATIONS = {
     '网络翻译': {'en': 'Online'},
     '本地翻译': {'en': 'Local'},
     '翻译模式说明': {'en': 'Translation Mode'},
+    '识别语言': {'en': 'Source Language'},
+    '日语': {'en': 'Japanese'},
+    '韩语': {'en': 'Korean'},
+    '源语言': {'en': 'Source Language'},
+    '决定词库原文语言与提示词模板': {'en': 'Sets source language and prompt template for the pack'},
+    '识别语言说明': {'en': 'Source Language'},
+    '日语 -> 简体中文': {'en': 'Japanese -> Simplified Chinese'},
+    '韩语 -> 简体中文': {'en': 'Korean -> Simplified Chinese'},
+    '使用内置日文 OCR 与日语通用词典；仅匹配源语言为日语的游戏词库包，F10 剪贴板自动中译日。': {
+        'en': 'Uses built-in Japanese OCR and Japanese general glossary; only matches Japanese game packs, and F10 translates clipboard ZH -> JA.'
+    },
+    '使用内置韩语 PP-OCRv5 模型与韩语通用词典，保留韩语词间空格；切换语言不会修改当前游戏词库或清除缓存，F10 剪贴板自动中译韩。': {
+        'en': 'Uses built-in Korean PP-OCRv5 model and Korean general glossary with Hangul word spacing preserved; switching language never changes the active game pack or clears cache, and F10 translates clipboard ZH -> KO.'
+    },
     '当前使用': {'en': 'Active'},
     '当前：{mode}': {'en': 'Active: {mode}'},
     '优先命中游戏词库包、通用术语词典与本地缓存；未命中条目自动调用已配置的在线翻译 API，并将新译文写入本地缓存。': {
@@ -723,6 +737,15 @@ _TRANSLATIONS = {
     'DirectML 已自动回退 PP-OCRv5 mobile': {'en': 'DirectML auto-fell back to PP-OCRv5 mobile'},
     'CPU 模式': {'en': 'CPU Mode'},
     '自动回退内置 PP-OCRv5 mobile': {'en': 'Auto-fallback to bundled PP-OCRv5 mobile'},
+    '当前识别语言为韩语，自动使用内置韩语 PP-OCRv5 轻量模型；上方日文模型选项仅在日语模式下生效。': {
+        'en': 'Source language is Korean; using the bundled Korean PP-OCRv5 mobile model automatically. Japanese recognizer options above apply only in Japanese mode.'
+    },
+    'Windows 原生 WinRT OCR（韩语 ko-KR）': {'en': 'Windows Native WinRT OCR (Korean ko-KR)'},
+    '使用系统 WinRT': {'en': 'Using System WinRT'},
+    '韩语 PP-OCRv5 已就绪': {'en': 'Korean PP-OCRv5 Ready'},
+    '韩语模型已就绪': {'en': 'Korean Model Ready'},
+    '韩语 PP-OCRv5 模型未找到（将自动回退 WinRT）': {'en': 'Korean PP-OCRv5 model not found (falling back to WinRT)'},
+    '韩语模型缺失': {'en': 'Korean Model Missing'},
     '预热编译中...': {'en': 'Compiling...'},
     '编译中...': {'en': 'Compiling...'},
     '编译中 {pct}%': {'en': 'Compiling {pct}%'},
@@ -845,8 +868,14 @@ _TRANSLATIONS = {
     '日语游戏实时原地翻译': {
         'en': 'Real-Time In-Place Japanese Game Translator'
     },
+    '韩语游戏实时原地翻译': {
+        'en': 'Real-Time In-Place Korean Game Translator'
+    },
     '日语 JA': {
         'en': 'Japanese  JA'
+    },
+    '韩语 KO': {
+        'en': 'Korean  KO'
     },
     '简体中文 ZH': {
         'en': 'Chinese  ZH'
@@ -1204,8 +1233,12 @@ _TRANSLATIONS = {
     '关闭通知': {'en': 'Dismiss notification'},
     # ===== 剪贴板翻译 =====
     '剪贴板翻译（中 -> 日）': {'en': 'Clipboard Translate (ZH -> JA)'},
+    '剪贴板翻译（中 -> 韩）': {'en': 'Clipboard Translate (ZH -> KO)'},
     '将剪贴板中的中文口语翻译为日语并写回，支持当前游戏词库；按 Ctrl+V 直接粘贴': {
         'en': 'Translate copied Chinese chat to natural Japanese using the active game pack and write back to clipboard for Ctrl+V'
+    },
+    '将剪贴板中的中文口语翻译为韩语并写回，支持当前韩语词库；按 Ctrl+V 直接粘贴': {
+        'en': 'Translate copied Chinese chat to natural Korean using the active Korean game pack and write back to clipboard for Ctrl+V'
     },
     '剪贴板翻译': {'en': 'Clipboard Translation'},
     '剪贴板语气': {'en': 'Clipboard Tone'},
@@ -1213,6 +1246,9 @@ _TRANSLATIONS = {
     '口语': {'en': 'Casual'},
     '礼貌适合野队与陌生玩家，口语适合熟人与公会聊天；不写入屏幕缓存，发出的日语在本次运行内自动直替回原中文；使用百炼 qwen-mt 时自动借用 qwen-flash。': {
         'en': 'Polite suits random teammates; Casual suits friends and guild chat. Not saved to screen cache; sent Japanese echoes back to your original Chinese during this session. Auto-borrows qwen-flash when using DashScope qwen-mt.'
+    },
+    '自动跟随当前识别语言（中译日 / 中译韩）：礼貌适合野队与陌生玩家（日语敬体 / 韩语 존댓말），口语适合熟人与公会聊天（日语简体 / 韩语 반말）；不写入屏幕缓存，发出的外语在本次运行内自动直替回原中文；使用百炼 qwen-mt 时自动借用 qwen-flash。': {
+        'en': 'Automatically follows the active source language (ZH -> JA / ZH -> KO): Polite suits random teammates (Japanese keigo / Korean jondaetmal), Casual suits friends and guild chat (Japanese plain / Korean banmal). Not saved to screen cache; sent messages echo back to your original Chinese during this session. Auto-borrows qwen-flash when using DashScope qwen-mt.'
     },
     '开始/停止自动翻译：{toggle}\n按键翻译（关闭自动时激活）：{manual}\n强制刷新：{refresh}\n剪贴板翻译：{clipboard}': {
         'en': 'Start/Stop Auto Translate: {toggle}\nSingle-Page Translate (when auto is off): {manual}\nForce Refresh: {refresh}\nClipboard Translate: {clipboard}'
@@ -1239,6 +1275,7 @@ _TRANSLATIONS = {
     },
     '当前剪贴板已是刚翻译好的内容': {'en': 'Clipboard already contains the translated text'},
     '当前剪贴板内容已是日文，已跳过': {'en': 'Clipboard text is already Japanese; skipped'},
+    '当前剪贴板内容已是韩文，已跳过': {'en': 'Clipboard text is already Korean; skipped'},
     '已取消剪贴板翻译': {'en': 'Clipboard translation cancelled'},
     '剪贴板翻译失败': {'en': 'Clipboard translation failed'},
     '网络请求失败：{err}': {'en': 'Network request failed: {err}'},

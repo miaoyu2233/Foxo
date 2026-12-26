@@ -285,6 +285,7 @@ class GamePack:
         self.raw_data = data or {}
         self.meta = self.raw_data.get('meta', {})
         self.name = self.meta.get('name', pack_id)
+        self.src_lang = str(self.meta.get('src_lang') or 'ja').strip() or 'ja'
         self.terms = dict(self.raw_data.get('terms', {}))
         self.entries = list(self.raw_data.get('entries', []))
         self._cache_lock = threading.Lock()
@@ -893,8 +894,22 @@ class GamePackManager:
         pack_id = config.get('active_game_pack', 'azur_promilia')
         return self.get_pack(pack_id)
 
-    def match_active(self, text, fuzzy_threshold=None, allow_fuzzy=True, allow_leading_strip=True):
+    def get_active_pack_for_lang(self, src_lang=None):
+        """仅当当前激活词库包的源语言匹配 src_lang 时返回，不修改 active_game_pack 配置"""
         pack = self.get_active_pack()
+        if pack is None:
+            return None
+        if src_lang is None:
+            from foxo.config import config
+            eff_src = str(config.get('src_lang', 'ja') or 'ja').strip()
+        else:
+            eff_src = str(src_lang or '').strip()
+        if eff_src and eff_src != 'auto' and pack.src_lang != eff_src:
+            return None
+        return pack
+
+    def match_active(self, text, fuzzy_threshold=None, allow_fuzzy=True, allow_leading_strip=True, src_lang=None):
+        pack = self.get_active_pack_for_lang(src_lang=src_lang)
         if pack is None:
             return None
         if fuzzy_threshold is None:
@@ -905,8 +920,8 @@ class GamePackManager:
             allow_leading_strip=allow_leading_strip,
         )
 
-    def get_active_terms(self):
-        pack = self.get_active_pack()
+    def get_active_terms(self, src_lang=None):
+        pack = self.get_active_pack_for_lang(src_lang=src_lang)
         return pack.terms if pack is not None else {}
 
     def has_references(self, pack_id):

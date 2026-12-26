@@ -107,6 +107,8 @@ class CancelToken {
 
 object GlossaryScanner {
     private val RE_KANA_IN_KEY = Regex("""[\u3040-\u309F\u30A0-\u30FF\uFF65-\uFF9F]""")
+    private val RE_HANGUL_IN_KEY = Regex("""[\uAC00-\uD7AF\u1100-\u11FF]""")
+    private val RE_WHITESPACE = Regex("""\s+""")
     private val LOOKALIKE_MAP = mapOf(
         '二' to 'ニ',
         '一' to 'ー',
@@ -167,6 +169,7 @@ object GlossaryScanner {
         if (haystack.isEmpty()) return emptyList()
         val haystackLow = haystack.lowercase()
         var normHaystack: String? = null
+        var compactHaystack: String? = null
 
         val matched = ArrayList<Pair<String, String>>()
         val asciiMap = LinkedHashMap<String, Pair<String, String>>()
@@ -181,6 +184,17 @@ object GlossaryScanner {
                 }
             } else if (haystack.contains(kRaw)) {
                 matched.add(kRaw to vRaw)
+            } else if (RE_HANGUL_IN_KEY.containsMatchIn(kRaw)) {
+                // Tolerate Korean OCR spacing variance when recalling multi-word Korean terms.
+                val compactK = RE_WHITESPACE.replace(kRaw, "")
+                if (compactK.length >= 2) {
+                    if (compactHaystack == null) {
+                        compactHaystack = RE_WHITESPACE.replace(haystack, "")
+                    }
+                    if (compactHaystack.contains(compactK)) {
+                        matched.add(kRaw to vRaw)
+                    }
+                }
             } else {
                 val isKanaTerm = (kRaw.length >= 3 && RE_KANA_IN_KEY.containsMatchIn(kRaw)) ||
                     (kRaw.length >= 2 && kRaw.all { it in '\u30A0'..'\u30FF' })
@@ -426,6 +440,18 @@ object AiPromptBuilder {
     fun buildStaticSystemPrompt(srcLang: String = "ja", destLang: String = "zh-CN", isBatch: Boolean = true): String {
         val srcName = LANG_NAME_MAP[srcLang] ?: srcLang
         val destName = LANG_NAME_MAP[destLang] ?: destLang
+        val rule2 = if (srcLang.equals("ko", ignoreCase = true)) {
+            "2. Preserve real game numbers, symbols (+, -, %, /), and abbreviations (HP, MP, Lv, ATK); " +
+                "strip obvious leading OCR icon noise (isolated 0/9, stray punctuation, or a single unrelated symbol " +
+                "misread from a UI icon before a label/sentence, and 000000 garbage), and tolerate minor Korean Hangul " +
+                "OCR spacing or character lookalike typos using Glossary terms."
+        } else {
+            "2. Preserve real game numbers, symbols (+, -, %, /), and abbreviations (HP, MP, Lv, ATK); " +
+                "strip obvious leading OCR icon noise (isolated 0/9, stray punctuation, or a single semantically unrelated " +
+                "kanji/kana misread from a UI icon before a label/sentence such as \"省イベント\", \"当イベント\", " +
+                "or \"紳レベルが上がると\", and 000000 garbage), and tolerate minor OCR kana dakuten or lookalike typos " +
+                "(e.g. キポ -> キボ, ア二マ -> アニマ) using Glossary terms."
+        }
         val rule3 = if (isBatch) {
             "3. Input is a JSON object {id: text}. Return ONLY a valid JSON object " +
                 "with identical keys and translated values, no markdown fences or notes."
@@ -436,11 +462,7 @@ object AiPromptBuilder {
             "You are a video game localizer translating $srcName into natural $destName.",
             "Rules:",
             "1. Keep UI labels/buttons/stats concise to fit UI slots; preserve tone and mechanics in dialogue/descriptions.",
-            "2. Preserve real game numbers, symbols (+, -, %, /), and abbreviations (HP, MP, Lv, ATK); " +
-                "strip obvious leading OCR icon noise (isolated 0/9, stray punctuation, or a single semantically unrelated " +
-                "kanji/kana misread from a UI icon before a label/sentence such as \"省イベント\", \"当イベント\", " +
-                "or \"紳レベルが上がると\", and 000000 garbage), and tolerate minor OCR kana dakuten or lookalike typos " +
-                "(e.g. キポ -> キボ, ア二マ -> アニマ) using Glossary terms.",
+            rule2,
             rule3,
         ).joinToString("\n")
     }

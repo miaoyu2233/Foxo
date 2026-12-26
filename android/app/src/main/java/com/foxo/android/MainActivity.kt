@@ -270,12 +270,13 @@ class MainActivity : ComponentActivity() {
                                             }
                                         },
                                         onGameNameChange = { v -> vm.updatePackBuilderGameName(v) },
+                                        onSrcLangChange = { v -> vm.updatePackBuilderSrcLang(v) },
                                         onReferenceTextChange = { v -> vm.updatePackBuilderReferenceText(v) },
                                         onEnableSearchChange = { v -> vm.updatePackBuilderEnableSearch(v) },
                                         onGoConfigureProvider = { vm.openSettingsTranslationTab() },
                                         onRequestStartBuild = { vm.requestStartPackBuild() },
-                                        onConfirmStartBuild = { gameName, enableSearch ->
-                                            vm.startPackBuild(gameName, enableSearch)
+                                        onConfirmStartBuild = { gameName, enableSearch, srcLang ->
+                                            vm.startPackBuild(gameName, enableSearch, srcLang)
                                         },
                                         onCancelBuild = { vm.cancelPackBuild() },
                                         onRequestUpdatePack = { pack -> vm.requestUpdatePack(pack) },

@@ -109,7 +109,8 @@ class TranslationPipeline(
         currentSettings = safe
         if (prev.captureMode != safe.captureMode ||
             prev.regionRect != safe.regionRect ||
-            prev.regionOverlayAbove != safe.regionOverlayAbove
+            prev.regionOverlayAbove != safe.regionOverlayAbove ||
+            prev.srcLang != safe.srcLang
         ) {
             lastMonitorHash = null
             previousAnchoredBoxes = emptyList()
@@ -366,7 +367,7 @@ class TranslationPipeline(
             val cleanHash = computeWorkHash(workBitmap)
             cleanHashOut(cleanHash)
 
-            val engine = ensureOcrEngine(settings.performanceTier) ?: return 0
+            val engine = ensureOcrEngine(settings.performanceTier, settings.srcLang) ?: return 0
             val isRegion = settings.captureMode == CaptureMode.REGION
             val maxW = if (isRegion) {
                 settings.performanceTier.ocrMaxWidthRegion
@@ -438,6 +439,7 @@ class TranslationPipeline(
                     fuzzyThreshold = settings.packFuzzyThreshold,
                     allowFuzzy = true,
                     allowLeadingStrip = true,
+                    srcLang = settings.srcLang,
                 )
                 if (packHit != null) {
                     resolvedMap[i] = packHit
@@ -538,7 +540,7 @@ class TranslationPipeline(
                 isBatch = true,
             )
             val termPool = if (settings.ai.useGlossary) {
-                gamePackManager.getActiveTerms(settings.activeGamePack)
+                gamePackManager.getActiveTerms(settings.activeGamePack, srcLang = settings.srcLang)
             } else {
                 emptyMap()
             }
@@ -732,8 +734,10 @@ class TranslationPipeline(
                     text = cand,
                     activePackId = settings.activeGamePack,
                     allowLeadingStrip = false,
+                    srcLang = settings.srcLang,
                 ) != null
             },
+            srcLang = settings.srcLang,
         )
         val cleaned = ArrayList<OcrBox>(mergedRows.size)
         for (box in mergedRows) {
@@ -741,6 +745,7 @@ class TranslationPipeline(
                 text = box.text,
                 activePackId = settings.activeGamePack,
                 allowLeadingStrip = false,
+                srcLang = settings.srcLang,
             ) != null
             val textClean = OcrPostProcessor.cleanOcrText(
                 text = box.text,
@@ -762,7 +767,7 @@ class TranslationPipeline(
         }
         if (cleaned.isEmpty()) return emptyList()
 
-        val paragraphs = OcrPostProcessor.mergeLinesIntoParagraphs(cleaned)
+        val paragraphs = OcrPostProcessor.mergeLinesIntoParagraphs(cleaned, srcLang = settings.srcLang)
         val finalBoxes = ArrayList<OcrBox>(paragraphs.size)
         for (p in paragraphs) {
             val stripped = OcrPostProcessor.stripLeadingGeomIcon(p.text)
@@ -771,6 +776,7 @@ class TranslationPipeline(
                 text = stripped,
                 activePackId = settings.activeGamePack,
                 allowLeadingStrip = true,
+                srcLang = settings.srcLang,
             ) != null
             if (!OcrPostProcessor.shouldTranslate(
                     text = stripped,
@@ -832,7 +838,7 @@ class TranslationPipeline(
         return rawItems
     }
 
-    private fun ensureOcrEngine(tier: PerformanceTier): PpOcrV5Engine? {
+    private fun ensureOcrEngine(tier: PerformanceTier, srcLang: String = "ja"): PpOcrV5Engine? {
         synchronized(engineLock) {
             if (engineClosed) return null
             val existing = ocrEngine
@@ -849,6 +855,7 @@ class TranslationPipeline(
                     context = context,
                     maxOrtThreads = tier.maxOrtThreads,
                     tryNnapi = true,
+                    initialSrcLang = srcLang,
                 )
                 ocrEngine = created
                 ocrEngineThreads = tier.maxOrtThreads

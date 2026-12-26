@@ -90,6 +90,7 @@ from foxo.logo import load_logo_icon, load_logo_icon_tight
 from foxo.hotkey import GlobalHotkeyManager, HOTKEY_ACTIONS
 from foxo.clipboard_translate import (
     clear_clipboard_echo,
+    resolve_clipboard_target_lang,
     translate_clipboard_text,
     validate_clipboard_input,
 )
@@ -143,6 +144,7 @@ try:
     from foxo.ocr_models import (
         is_directml_available,
         is_japan_rec_model_ready,
+        is_korean_rec_model_ready,
         download_japan_rec_model,
         get_active_ocr_model_version,
         get_jp_ui_model_path,
@@ -157,6 +159,9 @@ except ImportError:
     JP_UI_MODEL_META = {}
 
     def is_japan_rec_model_ready():
+        return False
+
+    def is_korean_rec_model_ready():
         return False
 
     def download_japan_rec_model(*_a, **_kw):
@@ -1866,6 +1871,7 @@ class SettingsPanel(QFrame):
         self._pack_enable_search = True
         self._pack_game_name_cache = ''
         self._pack_ref_cache = ''
+        self._pack_src_lang_cache = None
         self._pack_known_ids = set()
         self._reset_pack_tab_refs()
         self._update_info = None
@@ -2970,6 +2976,7 @@ class SettingsPanel(QFrame):
         self._pack_repo_edit = None
         self._pack_mode_seg = None
         self._pack_game_name_edit = None
+        self._pack_src_lang_seg = None
         self._pack_ref_edit = None
         self._pack_builtin_box = None
         self._pack_external_box = None
@@ -3284,6 +3291,31 @@ class SettingsPanel(QFrame):
         name_row.addWidget(name_lbl)
         name_row.addWidget(self._pack_game_name_edit, 1)
         form_lay.addLayout(name_row)
+
+        src_lang_row = QHBoxLayout()
+        src_lang_row.setSpacing(10)
+        src_lang_lbl = QLabel(tr('源语言'))
+        src_lang_lbl.setFixedWidth(self._FORM_LABEL_W)
+        src_lang_lbl.setFont(ui_font(9.6, QFont.Medium))
+        src_lang_lbl.setStyleSheet('color: #57534E; background: transparent;')
+        cur_pack_lang = self._get_pack_build_src_lang()
+        self._pack_src_lang_seg = AnimatedSegmentedControl(
+            [('ja', tr('日语')), ('ko', tr('韩语'))],
+            current_key=cur_pack_lang,
+            height=30,
+            font_size=8.8,
+            radius=8.5,
+        )
+        self._pack_src_lang_seg.setFixedWidth(164)
+        self._pack_src_lang_seg.changed.connect(self._on_pack_src_lang_changed)
+        src_lang_hint = QLabel(tr('决定词库原文语言与提示词模板'))
+        src_lang_hint.setFont(ui_font(8.6, QFont.Medium))
+        src_lang_hint.setStyleSheet('color: #8A827C; background: transparent;')
+        src_lang_hint.setWordWrap(True)
+        src_lang_row.addWidget(src_lang_lbl)
+        src_lang_row.addWidget(self._pack_src_lang_seg, 0, Qt.AlignVCenter)
+        src_lang_row.addWidget(src_lang_hint, 1, Qt.AlignVCenter)
+        form_lay.addLayout(src_lang_row)
 
         ref_row = QHBoxLayout()
         ref_row.setSpacing(10)
@@ -4002,6 +4034,16 @@ class SettingsPanel(QFrame):
         if self._pack_external_box is not None:
             self._pack_external_box.setVisible(not is_builtin)
 
+    def _get_pack_build_src_lang(self) -> str:
+        raw = self._pack_src_lang_cache if self._pack_src_lang_cache in ('ja', 'ko') else config.get('src_lang', 'ja')
+        norm = str(raw or 'ja').strip().lower()
+        return norm if norm in ('ja', 'ko') else 'ja'
+
+    def _on_pack_src_lang_changed(self, lang_key: str):
+        self._pack_src_lang_cache = 'ko' if str(lang_key or '').strip().lower() == 'ko' else 'ja'
+        if self._pack_build_mode == 'external':
+            self._refresh_external_prompt_preview()
+
     def _on_pack_search_toggled(self, checked: bool):
         self._pack_enable_search = bool(checked)
 
@@ -4019,7 +4061,7 @@ class SettingsPanel(QFrame):
         gname = self._pack_game_name_cache.strip()
         prompt_text, _pid, _tpath = build_external_pack_prompt(
             game_name=gname or tr('请输入游戏名称'),
-            src_lang=config.get('src_lang', 'ja'),
+            src_lang=self._get_pack_build_src_lang(),
             dest_lang=config.get('dest_lang', 'zh-CN'),
             reference_text=self._pack_ref_cache,
         )
@@ -4042,7 +4084,7 @@ class SettingsPanel(QFrame):
             return
         prompt_text, pid, target_path = build_external_pack_prompt(
             game_name=gname,
-            src_lang=config.get('src_lang', 'ja'),
+            src_lang=self._get_pack_build_src_lang(),
             dest_lang=config.get('dest_lang', 'zh-CN'),
             reference_text=self._pack_ref_cache,
         )
@@ -4205,7 +4247,7 @@ class SettingsPanel(QFrame):
             tier='standard',
             enable_search=self._pack_enable_search,
             reference_text=self._pack_ref_cache,
-            src_lang=config.get('src_lang', 'ja'),
+            src_lang=self._get_pack_build_src_lang(),
             dest_lang=config.get('dest_lang', 'zh-CN'),
             parent=self,
         )
@@ -4940,6 +4982,7 @@ class SettingsPanel(QFrame):
         save_config(config)
         reset_ocr_engine()
         reset_dedup_state()
+        self._refresh_ocr_gpu_model_bar()
 
     def _add_ocr_gpu_model_bar(self, target_layout):
         """在引擎选择下方展示 DirectML 显卡加速、日文模型状态、编译进度条与下载入口"""
@@ -5042,12 +5085,22 @@ class SettingsPanel(QFrame):
         lbl = getattr(self, '_ocr_model_status_label', None)
         btn = getattr(self, '_ocr_model_btn', None)
         pbar = getattr(self, '_ocr_warmup_progress_bar', None)
+        cur_src_lang = str(config.get('src_lang', 'ja') or 'ja').strip().lower()
+        is_ko = (cur_src_lang == 'ko')
         sel_key = str(config.get('ocr_jp_ui_model', 'default') or 'default')
         if sel_key not in ('default', 'v5_mobile', 'ja_ui', 'ja_server'):
             sel_key = 'default'
+        jp_combo = getattr(self, '_jp_ui_model_combo', None)
+        if jp_combo is not None:
+            jp_combo.setEnabled(not is_ko)
         desc_lbl = getattr(self, '_jp_ui_model_desc_label', None)
         if desc_lbl is not None:
-            desc_lbl.setText(self._jp_ui_model_desc(sel_key))
+            if is_ko:
+                desc_lbl.setText(tr(
+                    '当前识别语言为韩语，自动使用内置韩语 PP-OCRv5 轻量模型；上方日文模型选项仅在日语模式下生效。'
+                ))
+            else:
+                desc_lbl.setText(self._jp_ui_model_desc(sel_key))
         if lbl is None or btn is None:
             return
         dml_enabled = bool(config.get('use_directml', True)) and _DIRECTML_AVAILABLE
@@ -5080,6 +5133,27 @@ class SettingsPanel(QFrame):
         if pbar is not None:
             pbar.stop_animations()
             pbar.hide()
+
+        if is_ko:
+            ocr_eng = str(config.get('ocr_engine', 'auto') or 'auto').strip().lower()
+            if ocr_eng == 'winrt':
+                lbl.setText(tr('Windows 原生 WinRT OCR（韩语 ko-KR）'))
+                lbl.setStyleSheet('color: #57534E; background: transparent; border: none;')
+                btn.setText(tr('使用系统 WinRT'))
+                btn.setEnabled(False)
+            elif is_korean_rec_model_ready():
+                mode_prefix = tr('DirectML GPU 已就绪') if dml_enabled else tr('CPU 模式')
+                lbl.setText(f'{mode_prefix}  ·  ' + tr('韩语 PP-OCRv5 已就绪'))
+                lbl.setStyleSheet('color: #1F8E3D; background: transparent; border: none;')
+                btn.setText(tr('韩语模型已就绪'))
+                btn.setEnabled(False)
+            else:
+                lbl.setText(f'{dml_txt}  ·  ' + tr('韩语 PP-OCRv5 模型未找到（将自动回退 WinRT）'))
+                lbl.setStyleSheet('color: #8A827C; background: transparent; border: none;')
+                btn.setText(tr('韩语模型缺失'))
+                btn.setEnabled(False)
+            btn.updateGeometry()
+            return
 
         if sel_key in ('ja_ui', 'ja_server'):
             short_name = self._jp_ui_model_short_name(sel_key)
@@ -6047,6 +6121,13 @@ class SettingsPanel(QFrame):
 
     @staticmethod
     def _hotkey_action_meta():
+        is_ko = (str(config.get('src_lang', 'ja') or 'ja').strip().lower() == 'ko')
+        clip_title = tr('剪贴板翻译（中 -> 韩）') if is_ko else tr('剪贴板翻译（中 -> 日）')
+        clip_desc = (
+            tr('将剪贴板中的中文口语翻译为韩语并写回，支持当前韩语词库；按 Ctrl+V 直接粘贴')
+            if is_ko else
+            tr('将剪贴板中的中文口语翻译为日语并写回，支持当前游戏词库；按 Ctrl+V 直接粘贴')
+        )
         return [
             (
                 'toggle_translate',
@@ -6065,10 +6146,29 @@ class SettingsPanel(QFrame):
             ),
             (
                 'clipboard_translate',
-                tr('剪贴板翻译（中 -> 日）'),
-                tr('将剪贴板中的中文口语翻译为日语并写回，支持当前游戏词库；按 Ctrl+V 直接粘贴'),
+                clip_title,
+                clip_desc,
             ),
         ]
+
+    def sync_src_lang_ui(self):
+        """全局识别语言（日语/韩语）切换后，同步更新性能页与快捷键页可见状态"""
+        self._refresh_ocr_gpu_model_bar()
+        clip_row = (getattr(self, '_hotkey_rows', None) or {}).get('clipboard_translate')
+        if isinstance(clip_row, dict):
+            meta_map = {k: (n, d) for k, n, d in self._hotkey_action_meta()}
+            if 'clipboard_translate' in meta_map:
+                n_txt, d_txt = meta_map['clipboard_translate']
+                if clip_row.get('name_lbl') is not None:
+                    clip_row['name_lbl'].setText(n_txt)
+                if clip_row.get('desc_lbl') is not None:
+                    clip_row['desc_lbl'].setText(d_txt)
+        if self._pack_src_lang_cache is None and self._pack_src_lang_seg is not None:
+            cur_lang = self._get_pack_build_src_lang()
+            if self._pack_src_lang_seg.current_key() != cur_lang:
+                self._pack_src_lang_seg.set_current(cur_lang, animate=False)
+            if self._pack_build_mode == 'external':
+                self._refresh_external_prompt_preview()
 
     @classmethod
     def _action_display_name(cls, action: str) -> str:
@@ -6186,6 +6286,8 @@ class SettingsPanel(QFrame):
                 'btn': cap_btn,
                 'clear_btn': clr_btn,
                 'status_lbl': lbl_status,
+                'name_lbl': lbl_name,
+                'desc_lbl': lbl_desc,
             }
 
         c.addSpacing(8)
@@ -6206,7 +6308,8 @@ class SettingsPanel(QFrame):
         tone_info.addWidget(tone_lbl)
 
         tone_desc = QLabel(tr(
-            '礼貌适合野队与陌生玩家，口语适合熟人与公会聊天；不写入屏幕缓存，发出的日语在本次运行内自动直替回原中文；使用百炼 qwen-mt 时自动借用 qwen-flash。'
+            '自动跟随当前识别语言（中译日 / 中译韩）：礼貌适合野队与陌生玩家（日语敬体 / 韩语 존댓말），'
+            '口语适合熟人与公会聊天（日语简体 / 韩语 반말）；不写入屏幕缓存，发出的外语在本次运行内自动直替回原中文；使用百炼 qwen-mt 时自动借用 qwen-flash。'
         ))
         tone_desc.setFont(ui_font(8.8, QFont.Medium))
         tone_desc.setStyleSheet('color: #8A827C;')
@@ -8062,9 +8165,15 @@ class SettingsWindow(QWidget):
         ''')
         header.addWidget(ver_badge)
 
-        tagline = QLabel(tr('日语游戏实时原地翻译'))
+        init_src_lang = str(config.get('src_lang', 'ja') or 'ja').strip().lower()
+        if init_src_lang not in ('ja', 'ko'):
+            init_src_lang = 'ja'
+        tagline = QLabel(
+            tr('韩语游戏实时原地翻译') if init_src_lang == 'ko' else tr('日语游戏实时原地翻译')
+        )
         tagline.setFont(ui_font(9.2, QFont.Medium))
         tagline.setStyleSheet('color: #8A827C;')
+        self._header_tagline_lbl = tagline
         header.addWidget(tagline)
 
         header.addStretch(1)
@@ -8125,9 +8234,10 @@ class SettingsWindow(QWidget):
         lang_row = QHBoxLayout(lang_bar)
         lang_row.setContentsMargins(10, 0, 10, 0)
         lang_row.setSpacing(6)
-        lbl_ja = QLabel(tr('日语 JA'))
+        lbl_ja = QLabel(tr('韩语 KO') if init_src_lang == 'ko' else tr('日语 JA'))
         lbl_ja.setFont(ui_font(9.0, QFont.Bold))
         lbl_ja.setStyleSheet('color: #1D1D1F; background: transparent;')
+        self._top_src_lang_lbl = lbl_ja
         arrow = QLabel('→')
         arrow.setFont(ui_font(10.0, QFont.Bold))
         arrow.setStyleSheet('color: #C46A00; background: transparent;')
@@ -8355,6 +8465,54 @@ class SettingsWindow(QWidget):
             active_badge_text=tr('当前使用'),
         )
         attach_hover_tooltip(self.trans_mode_seg, self._trans_mode_tooltip, delay_ms=150)
+
+        mc_lang_sep = QFrame()
+        mc_lang_sep.setFixedHeight(1)
+        mc_lang_sep.setStyleSheet('background: #EADAD3; border: none;')
+        mc_lay.addWidget(mc_lang_sep)
+
+        mc_lang_row = QHBoxLayout()
+        mc_lang_row.setSpacing(8)
+        mc_lang_title = QLabel(tr('识别语言'))
+        mc_lang_title.setFont(ui_font(10.0, QFont.Bold))
+        mc_lang_title.setStyleSheet('color: #1D1D1F; background: transparent;')
+        mc_lang_row.addWidget(mc_lang_title)
+        mc_lang_row.addStretch(1)
+
+        self._src_lang = str(config.get('src_lang', 'ja') or 'ja').strip().lower()
+        if self._src_lang not in ('ja', 'ko'):
+            self._src_lang = 'ja'
+        self.src_lang_seg = AnimatedSegmentedControl(
+            [('ja', tr('日语')), ('ko', tr('韩语'))],
+            current_key=self._src_lang,
+            height=30,
+            font_size=8.8,
+            radius=8.5,
+        )
+        self.src_lang_seg.setFixedWidth(164)
+        self.src_lang_seg.changed.connect(self._on_src_lang_changed)
+        mc_lang_row.addWidget(self.src_lang_seg, 0, Qt.AlignVCenter)
+        mc_lay.addLayout(mc_lang_row)
+
+        self._src_lang_tooltip = FoxoTooltipPopup(
+            title=tr('识别语言说明'),
+            items=[
+                (
+                    'ja',
+                    tr('日语 -> 简体中文'),
+                    tr('使用内置日文 OCR 与日语通用词典；仅匹配源语言为日语的游戏词库包，F10 剪贴板自动中译日。'),
+                ),
+                (
+                    'ko',
+                    tr('韩语 -> 简体中文'),
+                    tr('使用内置韩语 PP-OCRv5 模型与韩语通用词典，保留韩语词间空格；切换语言不会修改当前游戏词库或清除缓存，F10 剪贴板自动中译韩。'),
+                ),
+            ],
+            active_key=self._src_lang,
+            active_badge_text=tr('当前使用'),
+        )
+        attach_hover_tooltip(self.src_lang_seg, self._src_lang_tooltip, delay_ms=150)
+
         home_right_lay.addWidget(mode_card)
 
         status_frame = QFrame()
@@ -8459,11 +8617,12 @@ class SettingsWindow(QWidget):
         hk_vbox.addWidget(hk_sep)
 
         self._home_hotkey_badges = {}
+        self._home_hotkey_descs = {}
         for act_key, act_label in (
             ('toggle_translate', tr('开始 / 停止自动翻译')),
             ('manual_translate', tr('单页翻译 / 收起译文')),
             ('force_refresh', tr('强制刷新画面')),
-            ('clipboard_translate', tr('剪贴板翻译（中 -> 日）')),
+            ('clipboard_translate', tr('剪贴板翻译（中 -> 韩）') if self._src_lang == 'ko' else tr('剪贴板翻译（中 -> 日）')),
         ):
             r = QHBoxLayout()
             r.setContentsMargins(0, 0, 0, 0)
@@ -8486,6 +8645,7 @@ class SettingsWindow(QWidget):
             r.addWidget(desc, 1)
             hk_vbox.addLayout(r)
             self._home_hotkey_badges[act_key] = badge
+            self._home_hotkey_descs[act_key] = desc
 
         home_right_lay.addWidget(hotkey_card)
         home_right_lay.addStretch(1)
@@ -8626,6 +8786,8 @@ class SettingsWindow(QWidget):
             self._home_cascade.cancel()
         if hasattr(self, '_trans_mode_tooltip') and self._trans_mode_tooltip is not None:
             self._trans_mode_tooltip.hide_popup()
+        if hasattr(self, '_src_lang_tooltip') and self._src_lang_tooltip is not None:
+            self._src_lang_tooltip.hide_popup()
         self._syncing_page_stack = True
         try:
             if hasattr(self, '_top_tabs') and self._top_tabs is not None:
@@ -8676,6 +8838,16 @@ class SettingsWindow(QWidget):
                 self.trans_mode_seg.set_current(mode_key, animate=False)
         if hasattr(self, '_trans_mode_tooltip') and self._trans_mode_tooltip is not None:
             self._trans_mode_tooltip.set_active_key(mode_key)
+        src_lang_key = str(config.get('src_lang', 'ja') or 'ja').strip().lower()
+        if src_lang_key not in ('ja', 'ko'):
+            src_lang_key = 'ja'
+        self._src_lang = src_lang_key
+        if hasattr(self, 'src_lang_seg') and self.src_lang_seg is not None:
+            if self.src_lang_seg.current_key() != src_lang_key:
+                self.src_lang_seg.set_current(src_lang_key, animate=False)
+        if hasattr(self, '_src_lang_tooltip') and self._src_lang_tooltip is not None:
+            self._src_lang_tooltip.set_active_key(src_lang_key)
+        self._refresh_top_src_lang_badge()
         self._update_trans_mode_desc()
         self._refresh_hotkey_hints()
         self._refresh_model_latency_bar()
@@ -8712,6 +8884,43 @@ class SettingsWindow(QWidget):
     def _on_translation_mode_changed(self, mode_key):
         self.set_translation_mode(mode_key, animate=True)
 
+    def _refresh_top_src_lang_badge(self):
+        is_ko = (str(getattr(self, '_src_lang', config.get('src_lang', 'ja')) or 'ja').strip().lower() == 'ko')
+        if hasattr(self, '_top_src_lang_lbl') and self._top_src_lang_lbl is not None:
+            self._top_src_lang_lbl.setText(tr('韩语 KO') if is_ko else tr('日语 JA'))
+        if hasattr(self, '_header_tagline_lbl') and self._header_tagline_lbl is not None:
+            self._header_tagline_lbl.setText(
+                tr('韩语游戏实时原地翻译') if is_ko else tr('日语游戏实时原地翻译')
+            )
+
+    def set_src_lang(self, lang_key, animate=True):
+        """切换全局识别源语言（ja / ko）；严格独立于当前游戏词库与翻译缓存"""
+        norm = 'ko' if str(lang_key or '').strip().lower() == 'ko' else 'ja'
+        prev = getattr(self, '_src_lang', 'ja')
+        self._src_lang = norm
+        if hasattr(self, 'src_lang_seg') and self.src_lang_seg is not None:
+            if self.src_lang_seg.current_key() != norm:
+                self.src_lang_seg.set_current(norm, animate=animate)
+        config['src_lang'] = norm
+        save_config(config)
+        if hasattr(self, '_src_lang_tooltip') and self._src_lang_tooltip is not None:
+            self._src_lang_tooltip.set_active_key(norm)
+        self._refresh_top_src_lang_badge()
+        if prev != norm:
+            reset_ocr_engine()
+            reset_dedup_state()
+        if hasattr(self, 'settings_panel') and self.settings_panel is not None:
+            self.settings_panel.sync_src_lang_ui()
+        self._refresh_hotkey_hints()
+        if prev != norm:
+            if self.running:
+                self.force_refresh_translation()
+            elif not getattr(self, '_manual_page_active', False) and config.get('ocr_warmup', True):
+                self._preload_ocr()
+
+    def _on_src_lang_changed(self, lang_key):
+        self.set_src_lang(lang_key, animate=True)
+
     @staticmethod
     def _hotkey_raw(action: str) -> str:
         hk = (config.get('hotkeys') or {}).get(action, DEFAULT_HOTKEYS.get(action, ''))
@@ -8736,6 +8945,12 @@ class SettingsWindow(QWidget):
             }
             for act_key, lbl_widget in badges.items():
                 lbl_widget.setText(mapping.get(act_key, tr('未设置')))
+        descs = getattr(self, '_home_hotkey_descs', None)
+        if isinstance(descs, dict) and 'clipboard_translate' in descs:
+            is_ko = (str(config.get('src_lang', getattr(self, '_src_lang', 'ja')) or 'ja').strip().lower() == 'ko')
+            descs['clipboard_translate'].setText(
+                tr('剪贴板翻译（中 -> 韩）') if is_ko else tr('剪贴板翻译（中 -> 日）')
+            )
         if hasattr(self, 'sf_hint') and self.sf_hint is not None:
             self.sf_hint.setText(tr('{toggle} 自动 · {refresh} 刷新 · {manual} 单页', toggle=k_toggle, refresh=k_refresh, manual=k_manual))
             self.sf_hint.setToolTip(tr(
@@ -9109,7 +9324,10 @@ class SettingsWindow(QWidget):
             return
         clipboard = QApplication.clipboard()
         raw_text = clipboard.text() if clipboard is not None else ''
-        ok, cleaned, err_code = validate_clipboard_input(raw_text)
+        ok, cleaned, err_code = validate_clipboard_input(
+            raw_text,
+            dest_lang=resolve_clipboard_target_lang(config),
+        )
         if not ok:
             from foxo.clipboard_translate import _error_message_for_code
             self._show_clipboard_status(_error_message_for_code(err_code), kind='info', auto_hide_ms=2200)
@@ -9188,7 +9406,8 @@ class SettingsWindow(QWidget):
         if not self._check_manual_target_ready():
             return
 
-        config['src_lang'] = 'ja'
+        cur_src = str(getattr(self, '_src_lang', config.get('src_lang', 'ja')) or 'ja').strip().lower()
+        config['src_lang'] = 'ko' if cur_src == 'ko' else 'ja'
         config['dest_lang'] = 'zh-CN'
         config['translation_source'] = self.settings_panel.current_provider
         config['translation_mode'] = getattr(self, '_translation_mode', config.get('translation_mode', 'online'))
@@ -9216,7 +9435,8 @@ class SettingsWindow(QWidget):
     def toggle_translation(self):
         if getattr(self, '_ocr_compiling', False) and not self.running:
             return
-        config['src_lang'] = 'ja'
+        cur_src = str(getattr(self, '_src_lang', config.get('src_lang', 'ja')) or 'ja').strip().lower()
+        config['src_lang'] = 'ko' if cur_src == 'ko' else 'ja'
         config['dest_lang'] = 'zh-CN'
         config['translation_source'] = self.settings_panel.current_provider
         config['translation_mode'] = getattr(self, '_translation_mode', config.get('translation_mode', 'online'))
@@ -9841,6 +10061,8 @@ class SettingsWindow(QWidget):
             self.settings_panel.cancel_hotkey_recording()
         if hasattr(self, '_trans_mode_tooltip') and self._trans_mode_tooltip is not None:
             self._trans_mode_tooltip.hide_popup()
+        if hasattr(self, '_src_lang_tooltip') and self._src_lang_tooltip is not None:
+            self._src_lang_tooltip.hide_popup()
         self.showMinimized()
         self._sync_tray_menu_state()
 
@@ -9849,6 +10071,8 @@ class SettingsWindow(QWidget):
             self.settings_panel.cancel_hotkey_recording()
         if hasattr(self, '_trans_mode_tooltip') and self._trans_mode_tooltip is not None:
             self._trans_mode_tooltip.hide_popup()
+        if hasattr(self, '_src_lang_tooltip') and self._src_lang_tooltip is not None:
+            self._src_lang_tooltip.hide_popup()
 
         def _after():
             self._sync_tray_menu_state()
@@ -10008,6 +10232,8 @@ class SettingsWindow(QWidget):
             self._tray_menu.close()
         if hasattr(self, '_trans_mode_tooltip') and self._trans_mode_tooltip is not None:
             self._trans_mode_tooltip.hide_popup()
+        if hasattr(self, '_src_lang_tooltip') and self._src_lang_tooltip is not None:
+            self._src_lang_tooltip.hide_popup()
             self._trans_mode_tooltip.close()
         if getattr(self, '_toast', None) is not None:
             self._toast.dismiss(animate=False)

@@ -42,6 +42,11 @@ _re_cjk = re.compile(
     r'[\u3000-\u303F\u3040-\u309F\u30A0-\u30FF\u31F0-\u31FF'
     r'\u3400-\u4DBF\u4E00-\u9FFF\uAC00-\uD7AF\uFF00-\uFFEF]'
 )
+# 日文/中文无空格紧拼字符集（不含韩文谚文，韩文词间必须保留空格）
+_re_cjk_no_space = re.compile(
+    r'[\u3000-\u303F\u3040-\u309F\u30A0-\u30FF\u31F0-\u31FF'
+    r'\u3400-\u4DBF\u4E00-\u9FFF\uFF00-\uFFEF]'
+)
 _re_real_ja = re.compile(
     r'[\u3040-\u3096\u30A1-\u30FA\u31F0-\u31FF\uFF66-\uFF9D\u4E00-\u9FFF\u3400-\u4DBF]'
 )
@@ -157,7 +162,7 @@ def _join_ocr_words(words):
         p_ch = prev[-1]
         c_ch = t[0]
         join_tight = False
-        if _re_cjk.search(p_ch) or _re_cjk.search(c_ch):
+        if _re_cjk_no_space.search(p_ch) or _re_cjk_no_space.search(c_ch):
             join_tight = True
         elif (p_ch.isdigit() and c_ch in '%％.') or (p_ch == '.' and c_ch.isdigit()):
             join_tight = True
@@ -248,7 +253,7 @@ def _split_ocr_line_words(words):
         t_right = (valid_words[k].text or '').strip()
         c_left, c_right = t_left[-1], t_right[0]
         gap = gaps[k - 1]
-        both_cjk = bool(_re_cjk.search(c_left) and _re_cjk.search(c_right))
+        both_cjk = bool(_re_cjk_no_space.search(c_left) and _re_cjk_no_space.search(c_right))
         if (c_left in _TRAILING_SPLIT_PUNCT or c_right in _LEADING_SPLIT_PUNCT
                 or c_left in _MID_JOIN_PUNCT or c_right in _MID_JOIN_PUNCT):
             req_gap = max(16.0, line_h * 1.45, char_w * 1.55)
@@ -281,7 +286,7 @@ def _split_ocr_line_words(words):
                 t_left = (valid_words[k - 1].text or '').strip()
                 t_right = (valid_words[k].text or '').strip()
                 c_left, c_right = t_left[-1], t_right[0]
-                if not (_re_cjk.search(c_left) and _re_cjk.search(c_right)):
+                if not (_re_cjk_no_space.search(c_left) and _re_cjk_no_space.search(c_right)):
                     continue
                 if (c_left in _TRAILING_SPLIT_PUNCT or c_right in _LEADING_SPLIT_PUNCT
                         or c_left in _MID_JOIN_PUNCT or c_right in _MID_JOIN_PUNCT):

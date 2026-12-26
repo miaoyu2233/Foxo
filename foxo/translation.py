@@ -12,7 +12,7 @@ import requests
 from requests.adapters import HTTPAdapter
 from concurrent.futures import ThreadPoolExecutor
 
-from foxo.config import config, game_dict
+from foxo.config import config, game_dict, get_general_dict
 
 # ============================================================
 # HTTP Session 复用（连接池 + 禁用 Cookie 状态，保证多线程安全）
@@ -192,7 +192,14 @@ LANG_NAME_MAP = {
 # ============================================================
 
 
-def _lookup_glossary(text, glossary=None, allow_fuzzy=True, allow_leading_strip=True):
+def _get_general_glossary(src_lang=None):
+    eff = src_lang if src_lang is not None else config.get('src_lang', 'ja')
+    if str(eff or '').strip().lower() == 'ko':
+        return get_general_dict('ko')
+    return game_dict
+
+
+def _lookup_glossary(text, glossary=None, allow_fuzzy=True, allow_leading_strip=True, src_lang=None):
     """查询游戏词库包（专有名词 + 技能/装备数值模板与可选模糊直替）及通用术语词典"""
     if not text:
         return None
@@ -202,7 +209,8 @@ def _lookup_glossary(text, glossary=None, allow_fuzzy=True, allow_leading_strip=
         try:
             from foxo.game_pack import pack_manager
             pack_hit = pack_manager.match_active(
-                text, allow_fuzzy=allow_fuzzy, allow_leading_strip=allow_leading_strip
+                text, allow_fuzzy=allow_fuzzy, allow_leading_strip=allow_leading_strip,
+                src_lang=src_lang,
             )
             if pack_hit is not None:
                 return pack_hit
@@ -210,7 +218,7 @@ def _lookup_glossary(text, glossary=None, allow_fuzzy=True, allow_leading_strip=
             pass
 
     # 2. 再查通用游戏术语词典
-    g = game_dict if glossary is None else glossary
+    g = _get_general_glossary(src_lang) if glossary is None else glossary
     if not g:
         return None
     key = text.strip()
@@ -232,35 +240,39 @@ def _lookup_glossary(text, glossary=None, allow_fuzzy=True, allow_leading_strip=
     return None
 
 
-def lookup_glossary_exact(text, glossary=None):
+def lookup_glossary_exact(text, glossary=None, src_lang=None):
     """查询游戏词库包（专有名词 + 技能/装备数值模板与模糊直替）及通用术语词典
 
     命中即 0ms 返回官方译文，0 API 消耗。
     """
-    return _lookup_glossary(text, glossary=glossary, allow_fuzzy=True, allow_leading_strip=True)
-
-
-def lookup_glossary_fast(text, glossary=None, allow_leading_strip=True):
-    """仅查 O(1) 精确术语与数值模板，跳过 2-gram 模糊扫描（供前置清洗与过滤使用）"""
     return _lookup_glossary(
-        text, glossary=glossary, allow_fuzzy=False, allow_leading_strip=allow_leading_strip
+        text, glossary=glossary, allow_fuzzy=True, allow_leading_strip=True, src_lang=src_lang
     )
 
 
-def _get_merged_glossary(glossary=None, max_items=200):
+def lookup_glossary_fast(text, glossary=None, allow_leading_strip=True, src_lang=None):
+    """仅查 O(1) 精确术语与数值模板，跳过 2-gram 模糊扫描（供前置清洗与过滤使用）"""
+    return _lookup_glossary(
+        text, glossary=glossary, allow_fuzzy=False, allow_leading_strip=allow_leading_strip,
+        src_lang=src_lang,
+    )
+
+
+def _get_merged_glossary(glossary=None, max_items=200, src_lang=None):
     """合并当前激活游戏包的专有名词（高优先级）+ 通用词典，返回排序后的条目列表"""
     if glossary is not None:
         return sorted(glossary.items(), key=lambda kv: kv[0])[:max_items]
     active_terms = {}
     try:
         from foxo.game_pack import pack_manager
-        active_terms = dict(pack_manager.get_active_terms())
+        active_terms = dict(pack_manager.get_active_terms(src_lang=src_lang))
     except Exception:
         pass
+    general_dict = _get_general_glossary(src_lang)
     # 按词库包声明顺序优先保留靠前的核心词条，再用通用词典补齐，最后按字典序固定排序以命中 Prompt Cache
     selected = dict(list(active_terms.items())[:max_items])
     if len(selected) < max_items:
-        for k, v in sorted(game_dict.items(), key=lambda kv: kv[0]):
+        for k, v in sorted(general_dict.items(), key=lambda kv: kv[0]):
             if k not in selected:
                 selected[k] = v
                 if len(selected) >= max_items:
@@ -314,7 +326,7 @@ def _normalize_ja_glossary_scan(text: str) -> str:
     return nfc.translate(_JA_GLOSSARY_LOOKALIKE_TRANS)
 
 
-def _get_relevant_glossary(source_texts, glossary=None, max_items=40):
+def _get_relevant_glossary(source_texts, glossary=None, max_items=40, src_lang=None):
     """仅筛选当前画面文本中实际命中到的术语条目，避免无关词表拖慢首字延迟"""
     if not source_texts:
         return []
@@ -324,10 +336,10 @@ def _get_relevant_glossary(source_texts, glossary=None, max_items=40):
         pool = {}
         try:
             from foxo.game_pack import pack_manager
-            pool.update(pack_manager.get_active_terms())
+            pool.update(pack_manager.get_active_terms(src_lang=src_lang))
         except Exception:
             pass
-        for k, v in game_dict.items():
+        for k, v in _get_general_glossary(src_lang).items():
             if k not in pool:
                 pool[k] = v
 
@@ -377,6 +389,23 @@ def _get_relevant_glossary(source_texts, glossary=None, max_items=40):
     return matched
 
 
+def _ai_ocr_rule_line(src):
+    if str(src or '').strip().lower() == 'ko':
+        return (
+            '2. Preserve real game numbers, symbols (+, -, %, /), and abbreviations (HP, MP, Lv, ATK); '
+            'strip obvious leading OCR icon noise (isolated 0/9, stray punctuation, or a single unrelated symbol '
+            'misread from a UI icon before a label/sentence, and 000000 garbage), and tolerate minor Korean OCR '
+            'spacing or Hangul lookalike typos using Glossary terms.'
+        )
+    return (
+        '2. Preserve real game numbers, symbols (+, -, %, /), and abbreviations (HP, MP, Lv, ATK); '
+        'strip obvious leading OCR icon noise (isolated 0/9, stray punctuation, or a single semantically '
+        'unrelated kanji/kana misread from a UI icon before a label/sentence such as "省イベント", "当イベント", '
+        'or "紳レベルが上がると", and 000000 garbage), and tolerate minor OCR kana dakuten or lookalike typos '
+        '(e.g. キポ -> キボ, ア二マ -> アニマ) using Glossary terms.'
+    )
+
+
 def build_ai_static_system_prompt(src='ja', dest='zh-CN', is_batch=True):
     """构造跨屏 100% 不变的纯静态 System Prompt（最大化服务端 Prompt Cache 跨屏前缀命中率）"""
     src_name = LANG_NAME_MAP.get(src, src)
@@ -385,7 +414,7 @@ def build_ai_static_system_prompt(src='ja', dest='zh-CN', is_batch=True):
         f'You are a video game localizer translating {src_name} into natural {dest_name}.',
         'Rules:',
         '1. Keep UI labels/buttons/stats concise to fit UI slots; preserve tone and mechanics in dialogue/descriptions.',
-        '2. Preserve real game numbers, symbols (+, -, %, /), and abbreviations (HP, MP, Lv, ATK); strip obvious leading OCR icon noise (isolated 0/9, stray punctuation, or a single semantically unrelated kanji/kana misread from a UI icon before a label/sentence such as "省イベント", "当イベント", or "紳レベルが上がると", and 000000 garbage), and tolerate minor OCR kana dakuten or lookalike typos (e.g. キポ -> キボ, ア二マ -> アニマ) using Glossary terms.',
+        _ai_ocr_rule_line(src),
     ]
     if is_batch:
         lines.append(
@@ -406,7 +435,7 @@ def build_ai_system_prompt(src='ja', dest='zh-CN', is_batch=False, glossary=None
         f'You are a video game localizer translating {src_name} into natural {dest_name}.',
         'Rules:',
         '1. Keep UI labels/buttons/stats concise to fit UI slots; preserve tone and mechanics in dialogue/descriptions.',
-        '2. Preserve real game numbers, symbols (+, -, %, /), and abbreviations (HP, MP, Lv, ATK); strip obvious leading OCR icon noise (isolated 0/9, stray punctuation, or a single semantically unrelated kanji/kana misread from a UI icon before a label/sentence such as "省イベント", "当イベント", or "紳レベルが上がると", and 000000 garbage), and tolerate minor OCR kana dakuten or lookalike typos (e.g. キポ -> キボ, ア二マ -> アニマ) using Glossary terms.',
+        _ai_ocr_rule_line(src),
     ]
     if is_batch:
         lines.append(
@@ -419,9 +448,9 @@ def build_ai_system_prompt(src='ja', dest='zh-CN', is_batch=False, glossary=None
     use_glossary = config.get('ai_use_glossary', True)
     if use_glossary:
         if source_texts is not None:
-            items = _get_relevant_glossary(source_texts, glossary=glossary, max_items=40)
+            items = _get_relevant_glossary(source_texts, glossary=glossary, max_items=40, src_lang=src)
         else:
-            items = _get_merged_glossary(glossary, max_items=200)
+            items = _get_merged_glossary(glossary, max_items=200, src_lang=src)
     else:
         items = []
     if items:
@@ -722,7 +751,7 @@ def translate_ai(text, src='ja', dest='zh-CN', api_key='', base_url='', model=''
     if not api_key and not is_local:
         return None
 
-    exact = lookup_glossary_exact(text)
+    exact = lookup_glossary_exact(text, src_lang=src)
     if exact is not None:
         return exact
 
@@ -1097,7 +1126,7 @@ def translate_ai_chunk(batch, sys_prompt, src='ja', dest='zh-CN', api_key='', ba
     if (sys_prompt and '\nGlossary:' not in sys_prompt
             and len(sys_prompt) >= 60
             and config.get('ai_use_glossary', True)):
-        rel_terms = _get_relevant_glossary([t for _, t in batch], max_items=40)
+        rel_terms = _get_relevant_glossary([t for _, t in batch], max_items=40, src_lang=src)
         if rel_terms:
             glossary_block = '\n'.join(f'- {k} => {v}' for k, v in rel_terms)
             user_content = f'Glossary:\n{glossary_block}\n\n{json_payload}'
@@ -1566,7 +1595,7 @@ def translate_one(text, src='ja', dest='zh-CN', provider=None):
     if not text or not text.strip():
         return text
 
-    exact = lookup_glossary_exact(text)
+    exact = lookup_glossary_exact(text, src_lang=src)
     if exact is not None:
         return exact
 
@@ -1664,7 +1693,7 @@ def translate_batch_non_ai(texts, src='ja', dest='zh-CN', provider=None):
         if not t or not str(t).strip():
             out[idx] = t
             continue
-        exact = lookup_glossary_exact(t)
+        exact = lookup_glossary_exact(t, src_lang=src)
         if exact is not None:
             out[idx] = exact
             continue

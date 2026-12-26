@@ -14,16 +14,46 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 class PpOcrV5Engine private constructor(
+    private val appCtx: Context,
+    private val modelsDir: File,
     private val env: OrtEnvironment,
     private val detSession: OrtSession,
-    private val recSession: OrtSession,
-    private val ctcFilter: JaCtcFilter,
+    private val maxOrtThreads: Int,
+    private val tryNnapi: Boolean,
+    initialRecLang: String,
+    initialRecSession: OrtSession,
+    initialCtcFilter: JaCtcFilter,
 ) : AutoCloseable {
 
     private val lock = Any()
     private var closed = false
     private val detInputName: String = detSession.inputNames.first()
-    private val recInputName: String = recSession.inputNames.first()
+    private var activeRecLang: String = initialRecLang
+    private var recSession: OrtSession = initialRecSession
+    private var recInputName: String = initialRecSession.inputNames.first()
+    private var ctcFilter: JaCtcFilter = initialCtcFilter
+
+    private fun ensureRecSessionForLang(srcLang: String) {
+        val targetLang = normalizeRecLang(srcLang)
+        if (targetLang == activeRecLang) return
+        val (nextSession, nextFilter) = loadRecResources(
+            appCtx = appCtx,
+            modelsDir = modelsDir,
+            env = env,
+            recLang = targetLang,
+            maxOrtThreads = maxOrtThreads,
+            tryNnapi = tryNnapi,
+        )
+        val oldSession = recSession
+        recSession = nextSession
+        recInputName = nextSession.inputNames.first()
+        ctcFilter = nextFilter
+        activeRecLang = targetLang
+        try {
+            oldSession.close()
+        } catch (_: Exception) {
+        }
+    }
 
     fun detectAndRecognize(
         bitmap: Bitmap,
@@ -38,6 +68,7 @@ class PpOcrV5Engine private constructor(
         val origH = bitmap.height
         val rawBoxes = synchronized(lock) {
             if (closed) return@synchronized emptyList<OcrBox>()
+            ensureRecSessionForLang(srcLang)
             val detRects = runDetection(
                 bitmap = bitmap,
                 maxSideLen = maxWidth.coerceAtLeast(320),
@@ -373,8 +404,26 @@ class PpOcrV5Engine private constructor(
     }
 
     companion object {
+        const val DET_MODEL_FILENAME = "ch_PP-OCRv5_det_mobile.onnx"
+        const val JA_REC_MODEL_FILENAME = "ch_PP-OCRv5_rec_mobile_fp16.onnx"
+        const val JA_DICT_FILENAME = "ppocrv5_dict.txt"
+        const val KO_REC_MODEL_FILENAME = "korean_PP-OCRv5_rec_mobile_fp16.onnx"
+        const val KO_DICT_FILENAME = "ppocrv5_korean_dict.txt"
+
         private val NARROW_BUCKETS = intArrayOf(320, 512, 640)
         private val WIDE_BUCKETS = intArrayOf(896, 1152, 1536)
+
+        fun normalizeRecLang(srcLang: String?): String {
+            return if (srcLang?.trim().equals("ko", ignoreCase = true)) "ko" else "ja"
+        }
+
+        fun recModelAssetForLang(srcLang: String?): Pair<String, String> {
+            return if (normalizeRecLang(srcLang) == "ko") {
+                KO_REC_MODEL_FILENAME to KO_DICT_FILENAME
+            } else {
+                JA_REC_MODEL_FILENAME to JA_DICT_FILENAME
+            }
+        }
 
         fun targetBucket(reqW: Int): Pair<Int, Int> {
             if (reqW <= 640) {
@@ -385,22 +434,62 @@ class PpOcrV5Engine private constructor(
             return bw to 4
         }
 
-        fun create(context: Context, maxOrtThreads: Int = 0, tryNnapi: Boolean = true): PpOcrV5Engine {
+        fun create(
+            context: Context,
+            maxOrtThreads: Int = 0,
+            tryNnapi: Boolean = true,
+            initialSrcLang: String = "ja",
+        ): PpOcrV5Engine {
             val appCtx = context.applicationContext
             val modelsDir = File(appCtx.filesDir, "models/ocr").apply { mkdirs() }
-            val detFile = ensureAssetFile(appCtx, "models/ocr/ch_PP-OCRv5_det_mobile.onnx", File(modelsDir, "ch_PP-OCRv5_det_mobile.onnx"))
-            val recFile = ensureAssetFile(appCtx, "models/ocr/ch_PP-OCRv5_rec_mobile_fp16.onnx", File(modelsDir, "ch_PP-OCRv5_rec_mobile_fp16.onnx"))
-            val dictText = appCtx.assets.open("models/ocr/ppocrv5_dict.txt").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val detFile = ensureAssetFile(appCtx, "models/ocr/$DET_MODEL_FILENAME", File(modelsDir, DET_MODEL_FILENAME))
+            val recLang = normalizeRecLang(initialSrcLang)
 
             val env = OrtEnvironment.getEnvironment()
             val detSession = createSession(env, detFile.absolutePath, maxOrtThreads, tryNnapi)
-            val recSession = createSession(env, recFile.absolutePath, maxOrtThreads, tryNnapi)
+            val (recSession, ctcFilter) = try {
+                loadRecResources(
+                    appCtx = appCtx,
+                    modelsDir = modelsDir,
+                    env = env,
+                    recLang = recLang,
+                    maxOrtThreads = maxOrtThreads,
+                    tryNnapi = tryNnapi,
+                )
+            } catch (t: Throwable) {
+                try {
+                    detSession.close()
+                } catch (_: Exception) {
+                }
+                throw t
+            }
             return PpOcrV5Engine(
+                appCtx = appCtx,
+                modelsDir = modelsDir,
                 env = env,
                 detSession = detSession,
-                recSession = recSession,
-                ctcFilter = JaCtcFilter.fromRawDictText(dictText),
+                maxOrtThreads = maxOrtThreads,
+                tryNnapi = tryNnapi,
+                initialRecLang = recLang,
+                initialRecSession = recSession,
+                initialCtcFilter = ctcFilter,
             )
+        }
+
+        private fun loadRecResources(
+            appCtx: Context,
+            modelsDir: File,
+            env: OrtEnvironment,
+            recLang: String,
+            maxOrtThreads: Int,
+            tryNnapi: Boolean,
+        ): Pair<OrtSession, JaCtcFilter> {
+            val (recFileName, dictFileName) = recModelAssetForLang(recLang)
+            val recFile = ensureAssetFile(appCtx, "models/ocr/$recFileName", File(modelsDir, recFileName))
+            val dictText = appCtx.assets.open("models/ocr/$dictFileName").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            val recSession = createSession(env, recFile.absolutePath, maxOrtThreads, tryNnapi)
+            val filter = JaCtcFilter.fromRawDictText(dictText, applyJaMask = (recLang != "ko"))
+            return recSession to filter
         }
 
         private fun createSession(

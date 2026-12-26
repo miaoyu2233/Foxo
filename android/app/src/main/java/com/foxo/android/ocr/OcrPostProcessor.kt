@@ -16,19 +16,30 @@ object OcrPostProcessor {
         """[\u3040-\u3096\u30A1-\u30FA\u31F0-\u31FF\uFF66-\uFF9D\u4E00-\u9FFF\u3400-\u4DBF]"""
     )
     private val RE_KOREAN = Regex("""[\uAC00-\uD7AF\u1100-\u11FF]""")
+    private val RE_CJK_OR_KO = Regex(
+        """[\u3040-\u309F\u30A0-\u30FF\u31F0-\u31FF\uFF65-\uFF9F\u4E00-\u9FFF\u3400-\u4DBF\uAC00-\uD7AF\u1100-\u11FF]"""
+    )
 
     private val RE_LEAD_ICON_PUNCT = Regex(
-        """^[・•·,，.。、:：*＊?？+＋=＝~～\-ー―々ゞ\)）]+\s*(?=[\u3040-\u30FF\u4E00-\u9FFF])"""
+        """^[・•·,，.。、:：*＊?？+＋=＝~～\-ー―々ゞ\)）]+\s*(?=[\u3040-\u30FF\u4E00-\u9FFF\uAC00-\uD7AF])"""
     )
     private val LEAD_GEOM_ICON_CHARS: Set<Char> = "●○◆◇■□▲△▼▽★☆✦✧❖▶▷►▻▸◂◀◁◎〇".toSet()
     private val RE_LEAD_DIGIT_JA = Regex("""^[0-9][\u3040-\u30FF\u4E00-\u9FFF]""")
+    private val RE_LEAD_DIGIT_KO = Regex("""^[0-9][\uAC00-\uD7AF]""")
     private val RE_JA_COUNTER = Regex(
         """^(?:セット|回|日|個|ヶ|ヵ|つ|種|体|枚|人|名|位|章|話|幕|節|層|階|段|級|等|星|連|秒|分|時|週|月|年|倍|万|千|百|本|匹|頭|羽|冊|着|点|件|枠|番|号|式|型|列|行|戦|勝|敗|円|次|撃|重|属|色|弾|発|割|歩|周|度|組|対|品|曲|通|目)"""
+    )
+    private val RE_KO_COUNTER = Regex(
+        """^(?:개|회|초|분|시|일|주|월|년|명|장|단계|레벨|성|배|만|천|백|층|권|종|세트|점|번|차|발|타|중|겹|인|마리|대|병|잔|조각|칸|초간|분간)"""
     )
     private val RE_TRAIL_90 = Regex("""(ます|です|ました|でした|ません|ください|できる|できます|てきます)[90]$""")
     private val RE_VALID_NUM_UNIT = Regex(
         """^\s*[\+\-]?\d+(?:\.\d+)?\s*(?:円|秒|分|時|日|週|月|年|回|個|つ|体|枚|人|名|位|章|話|階|層|段|級|等|星|連|倍|万|千|百|本|匹|冊|点|件|枠|番|号|戦|勝|敗|種|組|度|周|歩|撃|重|割)\s*$"""
     )
+    private val RE_VALID_NUM_UNIT_KO = Regex(
+        """^\s*[\+\-]?\d+(?:\.\d+)?\s*(?:개|회|초|분|시|일|주|월|년|명|장|단계|레벨|성|배|만|천|백|층|권|종|세트|점|번|차|발|타|중|겹|인|마리|대|병|잔|조각|칸|원)\s*$"""
+    )
+    private val RE_MULTI_SPACE = Regex("""[ \t]{2,}""")
     private val RE_ZERO_RUN = Regex("""(?<![\d.])0{3,}""")
     private val RE_ISO_ZERO = Regex("""(?<!\d)0(?!\d)""")
     private val RE_NOISE_PUNCT = Regex("""[\s・•·,，.。、!！?？:：;；/\\\-ー―~～=+*<>()（）\[\]"'`′〃]""")
@@ -51,7 +62,7 @@ object OcrPostProcessor {
     )
 
     private val RE_KV_LINE = Regex(
-        """^[^:：。、，,.!！?？]{1,12}\s*[:：]\s*(?:[+\-]?\d[\d.,KMBkmb%％/]*|無|なし|あり|有|MAX|MIN)$"""
+        """^[^:：。、，,.!！?？]{1,12}\s*[:：]\s*(?:[+\-]?\d[\d.,KMBkmb%％/]*|無|なし|あり|有|없음|있음|MAX|MIN)$"""
     )
     private val RE_STAT_DELTA_LINE = Regex(
         """^[^。、，,.!！?？]{2,16}[+\-＋－]\s*\d+(?:\.\d+)?[%％]?$"""
@@ -109,7 +120,7 @@ object OcrPostProcessor {
         val s = text?.trim().orEmpty()
         if (s.length >= 2 && s[0] in LEAD_GEOM_ICON_CHARS && s.last() != s[0]) {
             val afterGeom = s.substring(1).trimStart()
-            if (afterGeom.isNotEmpty() && RE_JAPANESE_FULL.containsMatchIn(afterGeom.substring(0, 1))) {
+            if (afterGeom.isNotEmpty() && RE_CJK_OR_KO.containsMatchIn(afterGeom.substring(0, 1))) {
                 return afterGeom
             }
         }
@@ -144,13 +155,42 @@ object OcrPostProcessor {
                 }
             }
             s = RE_TRAIL_90.replace(s) { m -> "${m.groupValues[1]}。" }
+        } else if (srcLang == "ko") {
+            if (s.length >= 2 && (s[0] == '"' || s[0] == '\'') && !s.substring(1).contains(s[0])) {
+                val afterQuote = s.substring(1).trimStart()
+                if (afterQuote.isNotEmpty() && RE_KOREAN.containsMatchIn(afterQuote.substring(0, 1))) {
+                    s = afterQuote
+                }
+            }
+            if (stripLeadingGeom) {
+                s = stripLeadingGeomIcon(s)
+            }
+            s = RE_LEAD_ICON_PUNCT.replace(s, "").trim()
+            if (RE_LEAD_DIGIT_KO.containsMatchIn(s)) {
+                val rest = s.substring(1)
+                if (!RE_KO_COUNTER.containsMatchIn(rest) && RE_KOREAN.findAll(rest).count() >= 2) {
+                    s = rest
+                }
+            }
+            s = RE_MULTI_SPACE.replace(s, " ").trim()
         }
         return s
     }
 
-    fun isOcrNoiseGarbage(text: String?): Boolean {
+    fun isOcrNoiseGarbage(text: String?, srcLang: String = "ja"): Boolean {
         val s = text?.trim().orEmpty()
         if (s.isEmpty()) return true
+        if (srcLang == "ko") {
+            val rko = RE_KOREAN.findAll(s).count()
+            if (rko == 0) return true
+            if (RE_ZERO_RUN.containsMatchIn(s) || RE_ISO_ZERO.findAll(s).count() >= 3) return true
+            val digits = s.count { it.isDigit() }
+            if (digits >= 8 && rko <= 3) return true
+            val npct = RE_NOISE_PUNCT.findAll(s).count()
+            if (rko == 1 && (digits >= 1 || npct >= 1) && !RE_VALID_NUM_UNIT_KO.matches(s)) return true
+            if (s.length >= 6 && rko <= 3 && (digits + npct).toFloat() / s.length.toFloat() >= 0.60f) return true
+            return false
+        }
         val rja = RE_REAL_JA.findAll(s).count()
         if (rja == 0) return true
         if (RE_ZERO_RUN.containsMatchIn(s) || RE_ISO_ZERO.findAll(s).count() >= 3) return true
@@ -173,7 +213,7 @@ object OcrPostProcessor {
         if (RE_ONLY_SYMBOLS.matches(t)) return true
         if (RE_ONLY_NUM_SYMBOLS.matches(t)) return true
         if (RE_LV_ID.matches(t)) return true
-        if (t.length == 1 && !(t[0].isLetter() || t[0] in '\u3040'..'\u9FFF')) return true
+        if (t.length == 1 && !(t[0].isLetter() || t[0] in '\u3040'..'\u9FFF' || t[0] in '\uAC00'..'\uD7AF')) return true
         if (t.contains('_') && RE_IDENT.matches(t) && t.length > 3) return true
         return false
     }
@@ -208,7 +248,7 @@ object OcrPostProcessor {
         destLang: String = "zh-CN",
     ): Boolean {
         if (origText.isNullOrBlank() || translated.isNullOrBlank() || srcLang == destLang) return false
-        if (RE_KANA.containsMatchIn(translated)) return false
+        if (RE_KANA.containsMatchIn(translated) || RE_KOREAN.containsMatchIn(translated)) return false
         val nOrig = normalizeOcrText(origText)
         val nTrans = normalizeOcrText(translated)
         return nOrig.isNotEmpty() && nOrig == nTrans
@@ -225,6 +265,7 @@ object OcrPostProcessor {
         if (RE_BAD_ZERO_TRANS.containsMatchIn(transS)) return true
         if (srcLang != destLang && transS == origText?.trim().orEmpty()) {
             if (RE_KANA.containsMatchIn(transS)) return true
+            if (srcLang == "ko" && RE_KOREAN.containsMatchIn(transS)) return true
         }
         return false
     }
@@ -253,7 +294,7 @@ object OcrPostProcessor {
             if (RE_FOOTER_COPYRIGHT.containsMatchIn(stripped)) return false
             if (anyTrademarkAndEnglish(stripped)) return false
             if (fastGlossaryHit) return true
-            if (isOcrNoiseGarbage(stripped)) return false
+            if (isOcrNoiseGarbage(stripped, srcLang = "ja")) return false
             val kanaCount = RE_KANA.findAll(stripped).count()
             val kanjiCount = RE_CHINESE.findAll(stripped).count()
             val jaCount = kanaCount + kanjiCount
@@ -261,6 +302,18 @@ object OcrPostProcessor {
             if (jaCount == 0) return false
             if (kanaCount == 0 && enCount >= 4 && enCount >= kanjiCount * 2) return false
             if (kanaCount == 0 && isSimplifiedChineseText(stripped)) return false
+            return true
+        }
+
+        if (srcLang == "ko" && destLang == "zh-CN") {
+            if (RE_FOOTER_COPYRIGHT.containsMatchIn(stripped)) return false
+            if (anyTrademarkAndEnglish(stripped)) return false
+            if (fastGlossaryHit) return true
+            if (isOcrNoiseGarbage(stripped, srcLang = "ko")) return false
+            val koCount = RE_KOREAN.findAll(stripped).count()
+            if (koCount == 0) return false
+            val zhCount = RE_CHINESE.findAll(stripped).count()
+            if (zhCount > 0 && zhCount >= max(1, koCount)) return false
             return true
         }
 
@@ -274,7 +327,7 @@ object OcrPostProcessor {
 
     private fun anyTrademarkAndEnglish(s: String): Boolean {
         val hasTm = s.any { it == '©' || it == '®' || it == '™' }
-        return hasTm && !RE_KANA.containsMatchIn(s) && RE_ENGLISH.findAll(s).count() >= 4
+        return hasTm && !RE_KANA.containsMatchIn(s) && !RE_KOREAN.containsMatchIn(s) && RE_ENGLISH.findAll(s).count() >= 4
     }
 
     private fun isStandaloneKeycapFragment(prevRow: OcrBox, curItem: OcrBox, gapX: Float): Boolean {
@@ -282,8 +335,8 @@ object OcrPostProcessor {
         val curT = curItem.text.trim()
         if (prevT.length < 2 || curT.isEmpty()) return false
         val lastCh = prevT.last()
-        if (!(RE_JAPANESE_FULL.matches(lastCh.toString()) || lastCh in "）)]】」』")) return false
-        if (!RE_JAPANESE_FULL.containsMatchIn(prevT)) return false
+        if (!(RE_CJK_OR_KO.matches(lastCh.toString()) || lastCh in "）)]】」』")) return false
+        if (!RE_CJK_OR_KO.containsMatchIn(prevT)) return false
         if (RE_KEYCAP_NAME.matches(curT)) return true
         val curW = max(1f, curItem.width)
         val curH = max(1f, curItem.height)
@@ -301,12 +354,14 @@ object OcrPostProcessor {
     fun mergeSameRowFragments(
         items: List<OcrBox>,
         isGlossaryHit: ((String) -> Boolean)? = null,
+        srcLang: String = "ja",
     ): List<OcrBox> {
         if (items.size <= 1) return items
         val valid = items.filter { it.text.isNotBlank() }
             .sortedWith(compareBy<OcrBox> { it.x1 }.thenBy { it.cy })
         if (valid.size <= 1) return valid
 
+        val isKorean = srcLang.equals("ko", ignoreCase = true)
         val rows = ArrayList<OcrBox>()
         for (it in valid) {
             var bestIdx = -1
@@ -322,36 +377,46 @@ object OcrPostProcessor {
                 val gapX = it.x1 - r.x2
                 if (gapX < -minH * 0.85f || gapX > maxH * 0.50f) continue
                 if (isStandaloneKeycapFragment(r, it, gapX)) continue
-                if (gapX >= max(3f, maxH * 0.15f)) {
-                    val prevT = r.text.trim()
-                    val curT = it.text.trim()
-                    if (!RE_ROW_CONT_START.containsMatchIn(curT)) {
+                val prevT = r.text.trim()
+                val curT = it.text.trim()
+                if (isKorean) {
+                    // Korean words naturally carry ~0.18..0.38*h spaces; only split wider gaps between standalone buttons.
+                    if (gapX >= max(5f, maxH * 0.38f)) {
                         if (prevT.length <= 6 && curT.length <= 6 &&
                             (isGlossaryHit?.invoke(prevT) == true || isGlossaryHit?.invoke(curT) == true)
                         ) {
                             continue
                         }
-                        if (gapX >= max(3.5f, maxH * 0.18f) &&
-                            prevT.length in 2..4 && curT.length in 2..4
+                        if (prevT.isNotEmpty() && prevT.last() in "。！？.!?」』】") continue
+                    }
+                } else {
+                    if (gapX >= max(3f, maxH * 0.15f)) {
+                        if (!RE_ROW_CONT_START.containsMatchIn(curT)) {
+                            if (prevT.length <= 6 && curT.length <= 6 &&
+                                (isGlossaryHit?.invoke(prevT) == true || isGlossaryHit?.invoke(curT) == true)
+                            ) {
+                                continue
+                            }
+                            if (gapX >= max(3.5f, maxH * 0.18f) &&
+                                prevT.length in 2..4 && curT.length in 2..4
+                            ) {
+                                continue
+                            }
+                        }
+                    }
+                    if (gapX > maxH * 0.25f) {
+                        val isCont = RE_ROW_CONT_START.containsMatchIn(curT)
+                        if (!isCont) {
+                            if (prevT.length <= 6 && isGlossaryHit?.invoke(prevT) == true) continue
+                            if (prevT.length <= 6 && curT.length <= 6) continue
+                            if (prevT.isNotEmpty() && prevT.last() in "。！？.!?」』】") continue
+                            if (prevT.length < 8) continue
+                        } else if (
+                            prevT.isNotEmpty() && prevT.last() in "。！？.!?」』】" &&
+                            curT.isNotEmpty() && curT[0] !in "。、，．！？!?,.;:：；)）]】%％(（"
                         ) {
                             continue
                         }
-                    }
-                }
-                if (gapX > maxH * 0.25f) {
-                    val prevT = r.text.trim()
-                    val curT = it.text.trim()
-                    val isCont = RE_ROW_CONT_START.containsMatchIn(curT)
-                    if (!isCont) {
-                        if (prevT.length <= 6 && isGlossaryHit?.invoke(prevT) == true) continue
-                        if (prevT.length <= 6 && curT.length <= 6) continue
-                        if (prevT.isNotEmpty() && prevT.last() in "。！？.!?」』】") continue
-                        if (prevT.length < 8) continue
-                    } else if (
-                        prevT.isNotEmpty() && prevT.last() in "。！？.!?」』】" &&
-                        curT.isNotEmpty() && curT[0] !in "。、，．！？!?,.;:：；)）]】%％(（"
-                    ) {
-                        continue
                     }
                 }
                 val gapAbs = abs(gapX)
@@ -366,15 +431,24 @@ object OcrPostProcessor {
                 val prevT = r.text
                 val curT = it.text
                 val gapX = it.x1 - r.x2
-                val joined = if (
-                    prevT.isNotEmpty() && curT.isNotEmpty() && gapX > 1f &&
-                    prevT.last().code < 128 && prevT.last().isLetterOrDigit() &&
-                    curT.first().code < 128 && curT.first().isLetterOrDigit()
-                ) {
-                    "$prevT $curT"
+                val minH = max(1f, min(it.height, r.height))
+                val needsSpace = if (prevT.isNotEmpty() && curT.isNotEmpty()) {
+                    val prevLast = prevT.last()
+                    val curFirst = curT.first()
+                    val asciiWordJoin = gapX > 1f &&
+                        prevLast.code < 128 && prevLast.isLetterOrDigit() &&
+                        curFirst.code < 128 && curFirst.isLetterOrDigit()
+                    val koreanWordJoin = isKorean &&
+                        gapX >= max(1.5f, minH * 0.12f) &&
+                        !prevLast.isWhitespace() &&
+                        !curFirst.isWhitespace() &&
+                        curFirst !in ".,!?:;)]}%。、，．！？；：）」』】％" &&
+                        prevLast !in "([「『【（"
+                    asciiWordJoin || koreanWordJoin
                 } else {
-                    "$prevT$curT"
+                    false
                 }
+                val joined = if (needsSpace) "$prevT $curT" else "$prevT$curT"
                 val nx1 = min(r.x1, it.x1)
                 val ny1 = min(r.y1, it.y1)
                 val nx2 = max(r.x2, it.x2)
@@ -428,8 +502,10 @@ object OcrPostProcessor {
         relIndentMax: Float = 1.5f,
         sizeDiffMax: Float = 0.4f,
         xOverlapMin: Float = 0.45f,
+        srcLang: String = "ja",
     ): List<OcrBox> {
         if (items.size <= 1) return items
+        val isKorean = srcLang.equals("ko", ignoreCase = true)
         val linesSorted = items.sortedWith(compareBy<OcrBox> { it.y1 }.thenBy { it.x1 })
 
         fun isShortTailContinuation(top: OcrBox, bot: OcrBox): Boolean {
@@ -587,7 +663,14 @@ object OcrPostProcessor {
                     } else {
                         val prevCh = sb[sb.length - 1]
                         val curCh = t[0]
-                        if (prevCh.code < 128 && prevCh.isLetterOrDigit() && curCh.code < 128 && curCh.isLetterOrDigit()) {
+                        val asciiJoin = prevCh.code < 128 && prevCh.isLetterOrDigit() &&
+                            curCh.code < 128 && curCh.isLetterOrDigit()
+                        val koreanJoin = isKorean &&
+                            !prevCh.isWhitespace() &&
+                            !curCh.isWhitespace() &&
+                            curCh !in ".,!?:;)]}%。、，．！？；：）」』】％" &&
+                            prevCh !in "([「『【（"
+                        if (asciiJoin || koreanJoin) {
                             sb.append(' ')
                         }
                         sb.append(t)

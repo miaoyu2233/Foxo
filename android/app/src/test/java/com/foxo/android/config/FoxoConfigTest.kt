@@ -71,4 +71,23 @@ class FoxoConfigTest {
         assertEquals(1500L, decoded.longPressMs)
         assertFalse(decoded.autoCheckUpdate)
     }
+
+    @Test
+    fun srcLangSupportsJaAndKoIndependentlyOfActiveGamePack() {
+        val koSettings = FoxoSettings(
+            srcLang = "ko",
+            activeGamePack = "azur_promilia",
+        )
+        val decodedKo = FoxoSettings.fromJsonString(koSettings.toJsonString())
+        assertEquals("ko", decodedKo.srcLang)
+        assertEquals("azur_promilia", decodedKo.activeGamePack)
+
+        val invalidLang = FoxoSettings.fromJsonString("""{"src_lang":"fr","active_game_pack":"custom_pack"}""")
+        assertEquals("ja", invalidLang.srcLang)
+        assertEquals("custom_pack", invalidLang.activeGamePack)
+
+        assertEquals("ko", FoxoSettings.normalizeSrcLang(" KO "))
+        assertEquals("ja", FoxoSettings.normalizeSrcLang("ja"))
+        assertEquals("ja", FoxoSettings.normalizeSrcLang(""))
+    }
 }

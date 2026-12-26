@@ -89,7 +89,9 @@ class FoxoViewModel(
         private set
     var updateUiState by mutableStateOf(UpdateUiState())
         private set
-    var packBuilderUiState by mutableStateOf(PackBuilderUiState())
+    var packBuilderUiState by mutableStateOf(
+        PackBuilderUiState(srcLang = FoxoSettings.normalizeSrcLang(settingsState.srcLang))
+    )
         private set
     var onlinePacksUiState by mutableStateOf(OnlinePacksUiState())
         private set
@@ -213,6 +215,10 @@ class FoxoViewModel(
         packBuilderUiState = packBuilderUiState.copy(gameName = value)
     }
 
+    fun updatePackBuilderSrcLang(srcLang: String) {
+        packBuilderUiState = packBuilderUiState.copy(srcLang = FoxoSettings.normalizeSrcLang(srcLang))
+    }
+
     fun updatePackBuilderReferenceText(value: String) {
         packBuilderUiState = packBuilderUiState.copy(referenceText = value)
     }
@@ -251,6 +257,7 @@ class FoxoViewModel(
         }
         packDialogState = PackBuilderDialogState.ConfirmBuild(
             gameName = gname,
+            srcLang = FoxoSettings.normalizeSrcLang(packBuilderUiState.srcLang),
             provider = prov,
             enableSearch = packBuilderUiState.enableSearch,
         )
@@ -279,10 +286,11 @@ class FoxoViewModel(
         )
     }
 
-    fun startPackBuild(gameName: String, enableSearch: Boolean) {
+    fun startPackBuild(gameName: String, enableSearch: Boolean, srcLang: String = packBuilderUiState.srcLang) {
         packDialogState = null
         if (packBuilderUiState.isRunning) return
         val snapshotSettings = settingsState
+        val targetSrcLang = FoxoSettings.normalizeSrcLang(srcLang)
         val strings = foxoStrings(snapshotSettings.language)
         val pb = strings.packBuilder
         val refText = packBuilderUiState.referenceText
@@ -308,6 +316,7 @@ class FoxoViewModel(
                         enableSearch = enableSearch,
                         referenceText = refText,
                         mergeExisting = true,
+                        srcLangOverride = targetSrcLang,
                         cancelToken = token,
                         onProgress = { step, total, stage, stageGame, usage ->
                             val stageText = formatStageText(strings, stage, stageGame)

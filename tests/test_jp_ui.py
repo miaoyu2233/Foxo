@@ -208,7 +208,7 @@ class JapaneseRecognizers(unittest.TestCase):
         from foxo import worker
         worker.reset_ocr_engine()
         self.addCleanup(worker.reset_ocr_engine)
-        with patch.dict(config, use_directml=False, ocr_rapid_jp_model=True), \
+        with patch.dict(config, src_lang='ja', use_directml=False, ocr_rapid_jp_model=True), \
              patch.object(worker, 'get_japan_rec_model_paths', return_value=('mobile.onnx', 'mobile.txt')) as probe, \
              patch.object(worker, 'get_v5_det_model_path', return_value='det.onnx'), \
              patch.object(worker, 'get_jp_ui_model_path', return_value='medium.onnx') as selected, \

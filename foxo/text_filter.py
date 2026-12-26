@@ -27,6 +27,9 @@ _re_real_ja = re.compile(
 _re_lead_icon_punct = re.compile(
     r'^[・•·,，.。、:：*＊?？+＋=＝~～\-ー―々ゞ\)）]+\s*(?=[\u3040-\u30FF\u4E00-\u9FFF])'
 )
+_re_lead_icon_punct_ko = re.compile(
+    r'^[・•·,，.。、:：*＊?？+＋=＝~～\-ー―\)）]+\s*(?=[\uAC00-\uD7AF\u1100-\u11FF])'
+)
 _LEAD_GEOM_ICON_CHARS = frozenset('●○◆◇■□▲△▼▽★☆✦✧❖▶▷►▻▸◂◀◁◎〇')
 _re_ja_counter = re.compile(
     r'^(?:セット|回|日|個|ヶ|ヵ|つ|種|体|枚|人|名|位|章|話|幕|節|層|階|段|級|等|星|連|'
@@ -36,6 +39,10 @@ _re_ja_counter = re.compile(
 _re_valid_num_unit = re.compile(
     r'^\s*[\+\-]?\d+(?:\.\d+)?\s*'
     r'(?:円|秒|分|時|日|週|月|年|回|個|つ|体|枚|人|名|位|章|話|階|層|段|級|等|星|連|倍|万|千|百|本|匹|冊|点|件|枠|番|号|戦|勝|敗|種|組|度|周|歩|撃|重|割)\s*$'
+)
+_re_ko_valid_num_unit = re.compile(
+    r'^\s*[\+\-]?\d+(?:\.\d+)?\s*'
+    r'(?:개|회|초|분|시|일|주|월|년|명|장|단계|레벨|성|배|만|천|백|점|건|회차|층|급|위|종|세트)\s*$'
 )
 _re_zero_run = re.compile(r'(?<![\d.])0{3,}')
 _re_iso_zero = re.compile(r'(?<!\d)0(?!\d)')
@@ -69,7 +76,7 @@ _RE_ONLY_NUM_SYM = re.compile(r'^[\d\.,\-\+:/%xX×\s\(\)\[\]]+$')
 _RE_LV_NO_ID = re.compile(r'^(Lv\.?|LV\.?|No\.?|ID[:\s]?)\s*\d+$', re.IGNORECASE)
 _RE_SNAKE_IDENT = re.compile(r'^[a-zA-Z][a-zA-Z0-9_]*$')
 _RE_KV_LINE = re.compile(
-    r'^[^:：。、，,.!！?？]{1,12}\s*[:：]\s*(?:[+\-]?\d[\d.,KMBkmb%％/]*|無|なし|あり|有|MAX|MIN)$'
+    r'^[^:：。、，,.!！?？]{1,12}\s*[:：]\s*(?:[+\-]?\d[\d.,KMBkmb%％/]*|無|なし|あり|有|없음|있음|MAX|MIN)$'
 )
 _RE_STAT_DELTA_LINE = re.compile(
     r'^[^。、，,.!！?？]{2,16}[+\-＋－]\s*\d+(?:\.\d+)?[%％]?$'
@@ -199,7 +206,7 @@ def _is_redundant_identical_translation(orig_text, translated, src_lang, dest_la
     """判定译文是否与原文等价（如同形汉字 最高->最高），这类词条无需覆盖多余遮罩"""
     if not orig_text or not translated or src_lang == dest_lang:
         return False
-    if _re_kana.search(str(translated)):
+    if _re_kana.search(str(translated)) or _re_korean.search(str(translated)):
         return False
     n_orig = _normalize_ocr_text(orig_text)
     n_trans = _normalize_ocr_text(translated)
@@ -211,7 +218,7 @@ def _strip_leading_geom_icon(text):
     s = str(text or '').strip()
     if len(s) >= 2 and s[0] in _LEAD_GEOM_ICON_CHARS and s[-1] != s[0]:
         after_geom = s[1:].lstrip()
-        if after_geom and _re_japanese_full.match(after_geom[0]):
+        if after_geom and (_re_japanese_full.match(after_geom[0]) or _re_korean.match(after_geom[0])):
             return after_geom
     return s
 
@@ -223,7 +230,7 @@ def _clean_ocr_text(text, src_lang='ja', strip_leading_geom=True):
     s = str(text).strip()
     if not s:
         return ''
-    if lookup_glossary_fast(s, allow_leading_strip=False) is not None:
+    if lookup_glossary_fast(s, allow_leading_strip=False, src_lang=src_lang) is not None:
         return s
     if src_lang in ('ja', 'auto'):
         if len(s) >= 2 and s[0] in ('"', "'") and s[0] not in s[1:]:
@@ -238,16 +245,39 @@ def _clean_ocr_text(text, src_lang='ja', strip_leading_geom=True):
             if not _re_ja_counter.match(rest) and len(_re_real_ja.findall(rest)) >= 2:
                 s = rest
         s = _re_trail_90.sub(r'\1。', s)
+    elif src_lang == 'ko':
+        if len(s) >= 2 and s[0] in ('"', "'") and s[0] not in s[1:]:
+            after_quote = s[1:].lstrip()
+            if after_quote and _re_korean.match(after_quote[0]):
+                s = after_quote
+        if strip_leading_geom:
+            s = _strip_leading_geom_icon(s)
+        s = _re_lead_icon_punct_ko.sub('', s).strip()
     return s
 
 
-def _is_ocr_noise_garbage(text):
-    """拦截 WinRT OCR 对 HUD/点阵/边框图标产生的 0000000、长 UID 与单字夹杂噪点"""
+def _is_ocr_noise_garbage(text, src_lang='ja'):
+    """拦截 OCR 对 HUD/点阵/边框图标产生的 0000000、长 UID 与单字夹杂噪点"""
     if not text:
         return True
     s = str(text).strip()
     if not s:
         return True
+    if src_lang == 'ko':
+        rko = len(_re_korean.findall(s))
+        if rko == 0:
+            return True
+        if _re_zero_run.search(s) or len(_re_iso_zero.findall(s)) >= 3:
+            return True
+        dig = sum(ch.isdigit() for ch in s)
+        if dig >= 8 and rko <= 3:
+            return True
+        npct = len(_re_noise_punct.findall(s))
+        if rko == 1 and (dig >= 1 or npct >= 1) and not _re_ko_valid_num_unit.match(s):
+            return True
+        if len(s) >= 6 and rko <= 3 and (dig + npct) / float(len(s)) >= 0.60:
+            return True
+        return False
     rja = len(_re_real_ja.findall(s))
     if rja == 0:
         return True
@@ -270,6 +300,8 @@ def _should_translate(text, src_lang, dest_lang):
     关键约束：
       当日文 (ja) 翻译为中文 (zh-CN) 时，保留日文纯汉字（如「攻撃力」「装備編成」），
       同时过滤纯英文标题/版权声明以及明显属于简体中文的界面提示文本。
+      当韩文 (ko) 翻译为中文 (zh-CN) 时，保留含韩文谚文的游戏 UI/对话与数值单位，
+      同时过滤版权脚标、OCR 噪点与中文文本。
     """
     if not text or not text.strip():
         return False
@@ -283,7 +315,7 @@ def _should_translate(text, src_lang, dest_lang):
     # 日文/中文/韩文单字在游戏 UI 中有时也是独立标签，默认仍要求 >= 2 字符减少误识，
     # 但命中术语词典时允许单字直接翻译
     if total < 2:
-        return lookup_glossary_fast(stripped) is not None
+        return lookup_glossary_fast(stripped, src_lang=src_lang) is not None
 
     if src_lang == 'auto':
         # 自动模式：包含假名/韩文/英文则翻译；纯汉字时仅当目标非中文才翻译
@@ -298,9 +330,9 @@ def _should_translate(text, src_lang, dest_lang):
     if src_lang == 'ja' and dest_lang == 'zh-CN':
         if _is_copyright_or_english_footer(stripped):
             return False
-        if lookup_glossary_fast(stripped) is not None:
+        if lookup_glossary_fast(stripped, src_lang='ja') is not None:
             return True
-        if _is_ocr_noise_garbage(stripped):
+        if _is_ocr_noise_garbage(stripped, src_lang='ja'):
             return False
         kana_count = len(_re_kana.findall(stripped))
         kanji_count = len(_re_chinese.findall(stripped))
@@ -311,6 +343,22 @@ def _should_translate(text, src_lang, dest_lang):
         if kana_count == 0 and en_count >= 4 and en_count >= kanji_count * 2:
             return False
         if kana_count == 0 and _is_simplified_chinese_text(stripped):
+            return False
+        return True
+
+    # 特判：韩文 → 中文（仅翻含韩文谚文或命中韩文词典的文本，跳过版权脚标与噪点）
+    if src_lang == 'ko' and dest_lang == 'zh-CN':
+        if _is_copyright_or_english_footer(stripped):
+            return False
+        if lookup_glossary_fast(stripped, src_lang='ko') is not None:
+            return True
+        if _is_ocr_noise_garbage(stripped, src_lang='ko'):
+            return False
+        ko_count = len(_re_korean.findall(stripped))
+        dest_count = _count_lang_chars(stripped, dest_lang)
+        if ko_count == 0:
+            return False
+        if dest_count > 0 and dest_count >= max(1, ko_count):
             return False
         return True
 
@@ -353,6 +401,6 @@ def _is_untranslated_echo(orig_text, translated, src_lang, dest_lang):
     if _re_bad_zero_trans.search(trans_s):
         return True
     if src_lang != dest_lang and trans_s == str(orig_text).strip():
-        if _re_kana.search(trans_s):
+        if _re_kana.search(trans_s) or (src_lang == 'ko' and _re_korean.search(trans_s)):
             return True
     return False
