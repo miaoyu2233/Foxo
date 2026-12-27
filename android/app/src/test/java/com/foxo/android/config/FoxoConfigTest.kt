@@ -21,13 +21,40 @@ class FoxoConfigTest {
     }
 
     @Test
-    fun allElevenAiPresetsMatchPcConfig() {
-        assertEquals(11, FOXO_AI_PRESETS.size)
+    fun allTwelveAiPresetsAndDefaultDeepSeekConfigMatchPc() {
+        val defaultAi = AiConfig()
+        assertEquals("https://api.deepseek.com/v1", defaultAi.baseUrl)
+        assertEquals("deepseek-flash", defaultAi.model)
+        assertEquals("", defaultAi.apiKey)
+
+        assertEquals(12, FOXO_AI_PRESETS.size)
         val first = FOXO_AI_PRESETS.first()
-        assertEquals("百炼 Qwen-Flash", first.name)
-        assertEquals("qwen-flash", first.model)
-        assertTrue(FOXO_AI_PRESETS.any { it.name == "DeepSeek Flash" && it.model == "deepseek-flash" })
+        assertEquals("DeepSeek Flash", first.name)
+        assertEquals("deepseek-flash", first.model)
+        assertFalse(first.name.contains("默认"))
+        assertFalse(first.name.contains("default", ignoreCase = true))
+        assertTrue(FOXO_AI_PRESETS.any { it.name == "百炼 Qwen-Flash" && it.model == "qwen-flash" })
+        assertTrue(FOXO_AI_PRESETS.any { it.name == "本地 LM Studio" && it.baseUrl == "http://127.0.0.1:1234/v1" })
         assertTrue(FOXO_AI_PRESETS.any { it.name == "OpenDesign Go" && it.model == "deepseek-v4.1-flash-eco" })
+
+        for (preset in FOXO_AI_PRESETS) {
+            assertTrue("Preset ${preset.name} consoleUrl must be https://", preset.consoleUrl.startsWith("https://"))
+            assertEquals(preset.consoleUrl, resolveAiPresetConsoleUrl(preset.baseUrl))
+        }
+        assertEquals(
+            "https://platform.deepseek.com/api_keys",
+            resolveAiPresetConsoleUrl("https://api.deepseek.com/v1/chat/completions"),
+        )
+        assertEquals(
+            "https://ollama.com/download",
+            resolveAiPresetConsoleUrl("http://127.0.0.1:11434/v1"),
+        )
+        assertEquals(
+            "https://lmstudio.ai/",
+            resolveAiPresetConsoleUrl("http://localhost:1234/v1"),
+        )
+        assertEquals("", resolveAiPresetConsoleUrl("https://custom.unknown.example/v1"))
+        assertEquals("", resolveAiPresetConsoleUrl(""))
     }
 
     @Test

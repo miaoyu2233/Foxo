@@ -195,13 +195,13 @@ All shortcuts can be customized in **Settings -> Hotkeys** with automatic combo 
 
 ### Built-in OpenAI-Compatible AI Presets
 
-Foxo ships with `12` quick presets, live `/models` discovery with fuzzy dropdown filtering (preserving custom manual entries), and a top **Online AI / Local Ollama / Local LM Studio** mode switcher in **Settings -> Translation Source** (local modes auto-detect the running service and loaded/installed models with zero URL/API-key typing and automatic localhost proxy bypass, while seamlessly preserving and restoring your cloud profile when switching back), plus deterministic static System Prompt prefixes for server **Prompt Cache** hits and automatic non-thinking speed flags:
+Foxo ships with `12` quick presets (with an **Official API** button right beside the preset selector to jump straight to each provider's official API key page), live `/models` discovery with fuzzy dropdown filtering (preserving custom manual entries), and a top **Online AI / Local Ollama / Local LM Studio** mode switcher in **Settings -> Translation Source** (local modes auto-detect the running service and loaded/installed models with zero URL/API-key typing and automatic localhost proxy bypass, while seamlessly preserving and restoring your cloud profile when switching back), plus deterministic static System Prompt prefixes for server **Prompt Cache** hits and automatic non-thinking speed flags:
 
 | Preset | Default Model | Base URL | Notes |
 | :--- | :--- | :--- | :--- |
-| **Bailian Qwen-Flash** | `qwen-flash` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | Default recommendation, low latency |
+| **DeepSeek Flash** | `deepseek-flash` | `https://api.deepseek.com/v1` | Default out-of-the-box config, cost-efficient natural game localization |
+| **Bailian Qwen-Flash** | `qwen-flash` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | Low-latency Alibaba Bailian endpoint |
 | **Bailian Qwen-MT** | `qwen-mt-flash` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | Dedicated machine-translation model |
-| **DeepSeek Flash** | `deepseek-flash` | `https://api.deepseek.com/v1` | Cost-efficient natural game localization |
 | **Doubao** | `doubao-1-5-lite-32k` | `https://ark.cn-beijing.volces.com/api/v3` | Auto-disables thinking overhead |
 | **Local Ollama** | `qwen2.5:7b` (auto-detected) | `http://127.0.0.1:11434/v1` | One-click auto-detect for local Ollama models, no API key required, automatic localhost proxy bypass |
 | **Local LM Studio** | Auto-detected loaded model | `http://127.0.0.1:1234/v1` | One-click auto-detect for LM Studio local server & loaded models, no API key required, automatic localhost proxy bypass |

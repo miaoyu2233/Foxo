@@ -355,8 +355,53 @@ class TestFetchAiModelsAndPresets(unittest.TestCase):
             ('https://amr-link.open-design.ai/v1', 'deepseek-v4.1-flash-eco'),
         )
         # 保留原有国内与本地预设
-        for existing in ('百炼 Qwen-Flash', '百炼 Qwen-MT', 'DeepSeek Flash', 'OpenAI', '豆包', '本地 Ollama'):
+        for existing in ('百炼 Qwen-Flash', '百炼 Qwen-MT', 'DeepSeek Flash', 'OpenAI', '豆包', '本地 Ollama', '本地 LM Studio'):
             self.assertIn(existing, preset_map)
+
+    def test_deepseek_default_no_badge_and_console_urls(self):
+        from foxo.config import (
+            AI_PRESET_CONSOLE_URLS,
+            DEFAULT_CONFIG,
+            get_ai_preset_console_url,
+        )
+
+        # 默认 AI 接口为 DeepSeek Flash，且预设名称不含任何「默认 / Default / Recommended」角标
+        self.assertEqual(DEFAULT_CONFIG['ai']['base_url'], 'https://api.deepseek.com/v1')
+        self.assertEqual(DEFAULT_CONFIG['ai']['model'], 'deepseek-flash')
+        self.assertEqual(DEFAULT_CONFIG['ai']['api_key'], '')
+        self.assertEqual(AI_PRESETS[0][0], 'DeepSeek Flash')
+        for pname, _url, _model in AI_PRESETS:
+            low = pname.lower()
+            self.assertNotIn('默认', pname)
+            self.assertNotIn('default', low)
+            self.assertNotIn('recommended', low)
+            self.assertIn(pname, AI_PRESET_CONSOLE_URLS)
+            self.assertTrue(AI_PRESET_CONSOLE_URLS[pname].startswith('https://'))
+            self.assertEqual(get_ai_preset_console_url(preset_name=pname), AI_PRESET_CONSOLE_URLS[pname])
+
+        # 按接口地址主机名/端口解析（含用户更换模型或路径、本机端口区分）
+        self.assertEqual(
+            get_ai_preset_console_url(base_url='https://api.deepseek.com/v1/chat/completions'),
+            'https://platform.deepseek.com/api_keys',
+        )
+        self.assertEqual(
+            get_ai_preset_console_url(base_url='https://api.deepseek.com'),
+            'https://platform.deepseek.com/api_keys',
+        )
+        self.assertEqual(
+            get_ai_preset_console_url(base_url='https://dashscope.aliyuncs.com/compatible-mode/v1'),
+            'https://bailian.console.aliyun.com/',
+        )
+        self.assertEqual(
+            get_ai_preset_console_url(base_url='http://localhost:11434/v1'),
+            'https://ollama.com/download',
+        )
+        self.assertEqual(
+            get_ai_preset_console_url(base_url='http://127.0.0.1:1234/v1'),
+            'https://lmstudio.ai/',
+        )
+        self.assertEqual(get_ai_preset_console_url(base_url='https://my-custom-proxy.example.com/v1'), '')
+        self.assertEqual(get_ai_preset_console_url(), '')
 
     def test_build_models_endpoint(self):
         self.assertEqual(

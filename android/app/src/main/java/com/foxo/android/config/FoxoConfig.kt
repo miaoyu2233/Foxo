@@ -91,21 +91,67 @@ data class AiPreset(
     val name: String,
     val baseUrl: String,
     val model: String,
+    val consoleUrl: String = "",
 )
 
 val FOXO_AI_PRESETS: List<AiPreset> = listOf(
-    AiPreset("百炼 Qwen-Flash", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-flash"),
-    AiPreset("百炼 Qwen-MT", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-mt-flash"),
-    AiPreset("DeepSeek Flash", "https://api.deepseek.com/v1", "deepseek-flash"),
-    AiPreset("豆包", "https://ark.cn-beijing.volces.com/api/v3", "doubao-1-5-lite-32k"),
-    AiPreset("本地 Ollama", "http://localhost:11434/v1", "qwen2.5:7b"),
-    AiPreset("OpenAI", "https://api.openai.com/v1", "gpt-4o-mini"),
-    AiPreset("OpenRouter", "https://openrouter.ai/api/v1", "openai/gpt-4o-mini"),
-    AiPreset("OpenCode Zen", "https://opencode.ai/zen/v1", "big-pickle"),
-    AiPreset("Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash"),
-    AiPreset("xAI Grok", "https://api.x.ai/v1", "grok-4-fast"),
-    AiPreset("OpenDesign Go", "https://amr-link.open-design.ai/v1", "deepseek-v4.1-flash-eco"),
+    AiPreset("DeepSeek Flash", "https://api.deepseek.com/v1", "deepseek-flash", "https://platform.deepseek.com/api_keys"),
+    AiPreset("百炼 Qwen-Flash", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-flash", "https://bailian.console.aliyun.com/"),
+    AiPreset("百炼 Qwen-MT", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-mt-flash", "https://bailian.console.aliyun.com/"),
+    AiPreset("豆包", "https://ark.cn-beijing.volces.com/api/v3", "doubao-1-5-lite-32k", "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey"),
+    AiPreset("本地 Ollama", "http://localhost:11434/v1", "qwen2.5:7b", "https://ollama.com/download"),
+    AiPreset("本地 LM Studio", "http://127.0.0.1:1234/v1", "", "https://lmstudio.ai/"),
+    AiPreset("OpenAI", "https://api.openai.com/v1", "gpt-4o-mini", "https://platform.openai.com/api-keys"),
+    AiPreset("OpenRouter", "https://openrouter.ai/api/v1", "openai/gpt-4o-mini", "https://openrouter.ai/keys"),
+    AiPreset("OpenCode Zen", "https://opencode.ai/zen/v1", "big-pickle", "https://opencode.ai/zen"),
+    AiPreset("Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai", "gemini-2.5-flash", "https://aistudio.google.com/apikey"),
+    AiPreset("xAI Grok", "https://api.x.ai/v1", "grok-4-fast", "https://console.x.ai/"),
+    AiPreset("OpenDesign Go", "https://amr-link.open-design.ai/v1", "deepseek-v4.1-flash-eco", "https://open-design.ai/"),
 )
+
+fun resolveAiPresetConsoleUrl(baseUrl: String): String {
+    val normUrl = baseUrl.trim().trimEnd('/').lowercase()
+    if (normUrl.isEmpty()) return ""
+    val targetUri = try {
+        java.net.URI(normUrl)
+    } catch (_: Exception) {
+        null
+    }
+    val targetHost = targetUri?.host?.lowercase().orEmpty()
+    val targetPort = targetUri?.port ?: -1
+    val targetIsLocal = targetHost == "localhost" || targetHost == "127.0.0.1"
+
+    // Exact URL / prefix match first
+    for (preset in FOXO_AI_PRESETS) {
+        val pUrl = preset.baseUrl.trim().trimEnd('/').lowercase()
+        if (normUrl == pUrl || normUrl.startsWith("$pUrl/")) {
+            return preset.consoleUrl.takeIf { it.startsWith("https://") }.orEmpty()
+        }
+    }
+
+    // Host (+ port for localhost/127.0.0.1) fallback so edited paths/models still match official console
+    if (targetHost.isNotEmpty()) {
+        for (preset in FOXO_AI_PRESETS) {
+            val pUri = try {
+                java.net.URI(preset.baseUrl.trim().lowercase())
+            } catch (_: Exception) {
+                null
+            } ?: continue
+            val pHost = pUri.host?.lowercase().orEmpty()
+            val pPort = pUri.port
+            val pIsLocal = pHost == "localhost" || pHost == "127.0.0.1"
+            val matched = if (targetIsLocal && pIsLocal) {
+                targetPort > 0 && targetPort == pPort
+            } else {
+                pHost.isNotEmpty() && targetHost == pHost
+            }
+            if (matched) {
+                return preset.consoleUrl.takeIf { it.startsWith("https://") }.orEmpty()
+            }
+        }
+    }
+    return ""
+}
 
 @Immutable
 data class RegionRect(
@@ -149,9 +195,9 @@ data class RegionRect(
 
 @Immutable
 data class AiConfig(
-    val baseUrl: String = "https://dashscope.aliyuncs.com/compatible-mode/v1",
+    val baseUrl: String = "https://api.deepseek.com/v1",
     val apiKey: String = "",
-    val model: String = "qwen-flash",
+    val model: String = "deepseek-flash",
     val disableThinking: Boolean = true,
     val useGlossary: Boolean = true,
     val turboConcurrency: Boolean = true,

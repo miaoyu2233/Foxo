@@ -119,9 +119,9 @@ CURRENT_RELEASE_NOTES = (
 # ============================================================
 
 AI_PRESETS = [
+    ('DeepSeek Flash', 'https://api.deepseek.com/v1', 'deepseek-flash'),
     ('百炼 Qwen-Flash', 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen-flash'),
     ('百炼 Qwen-MT', 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen-mt-flash'),
-    ('DeepSeek Flash', 'https://api.deepseek.com/v1', 'deepseek-flash'),
     ('豆包', 'https://ark.cn-beijing.volces.com/api/v3', 'doubao-1-5-lite-32k'),
     ('本地 Ollama', 'http://127.0.0.1:11434/v1', 'qwen2.5:7b'),
     ('本地 LM Studio', 'http://127.0.0.1:1234/v1', ''),
@@ -133,10 +133,73 @@ AI_PRESETS = [
     ('OpenDesign Go', 'https://amr-link.open-design.ai/v1', 'deepseek-v4.1-flash-eco'),
 ]
 
+AI_PRESET_CONSOLE_URLS = {
+    'DeepSeek Flash': 'https://platform.deepseek.com/api_keys',
+    '百炼 Qwen-Flash': 'https://bailian.console.aliyun.com/',
+    '百炼 Qwen-MT': 'https://bailian.console.aliyun.com/',
+    '豆包': 'https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey',
+    '本地 Ollama': 'https://ollama.com/download',
+    '本地 LM Studio': 'https://lmstudio.ai/',
+    'OpenAI': 'https://platform.openai.com/api-keys',
+    'OpenRouter': 'https://openrouter.ai/keys',
+    'OpenCode Zen': 'https://opencode.ai/zen',
+    'Google Gemini': 'https://aistudio.google.com/apikey',
+    'xAI Grok': 'https://console.x.ai/',
+    'OpenDesign Go': 'https://open-design.ai/',
+}
+
 LOCAL_AI_BACKENDS = {
     'ollama': 'http://127.0.0.1:11434/v1',
     'lmstudio': 'http://127.0.0.1:1234/v1',
 }
+
+
+def get_ai_preset_console_url(preset_name: str = '', base_url: str = '') -> str:
+    """根据预设名或接口地址解析对应的官方 API 密钥/下载页面（仅返回严格校验的 https:// 链接）"""
+    name = str(preset_name or '').strip()
+    if name and name in AI_PRESET_CONSOLE_URLS:
+        url = str(AI_PRESET_CONSOLE_URLS[name] or '').strip()
+        return url if url.startswith('https://') else ''
+
+    raw_url = str(base_url or '').strip()
+    if not raw_url:
+        return ''
+    url_norm = raw_url.rstrip('/').lower()
+    if url_norm.endswith('/chat/completions'):
+        url_norm = url_norm[:-len('/chat/completions')].rstrip('/')
+
+    for pname, purl, _pmodel in AI_PRESETS:
+        purl_norm = str(purl or '').strip().rstrip('/').lower()
+        if purl_norm and (url_norm == purl_norm or url_norm.startswith(purl_norm + '/')):
+            console = str(AI_PRESET_CONSOLE_URLS.get(pname) or '').strip()
+            return console if console.startswith('https://') else ''
+
+    try:
+        from urllib.parse import urlparse
+        parsed_in = urlparse(raw_url if '://' in raw_url else ('https://' + raw_url))
+        in_host = (parsed_in.hostname or '').strip().lower()
+        in_port = parsed_in.port
+    except Exception:
+        return ''
+    if not in_host:
+        return ''
+
+    local_hosts = ('localhost', '127.0.0.1', '::1')
+    for pname, purl, _pmodel in AI_PRESETS:
+        try:
+            parsed_p = urlparse(purl)
+            p_host = (parsed_p.hostname or '').strip().lower()
+            p_port = parsed_p.port
+        except Exception:
+            continue
+        if in_host in local_hosts and p_host in local_hosts:
+            if in_port is not None and in_port == p_port:
+                console = str(AI_PRESET_CONSOLE_URLS.get(pname) or '').strip()
+                return console if console.startswith('https://') else ''
+        elif in_host == p_host:
+            console = str(AI_PRESET_CONSOLE_URLS.get(pname) or '').strip()
+            return console if console.startswith('https://') else ''
+    return ''
 
 # ============================================================
 # 默认配置（已针对《蓝色星原：旅谣》3D 动态场景与高密日文 UI 调优）
@@ -163,9 +226,9 @@ DEFAULT_CONFIG = {
     'youdao': {'appid': '', 'secret': ''},
     'deepl': {'api_key': ''},
     'ai': {
-        'base_url': 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+        'base_url': 'https://api.deepseek.com/v1',
         'api_key': '',
-        'model': 'qwen-flash',
+        'model': 'deepseek-flash',
     },
     'ai_mode': 'cloud',             # AI 接口模式: 'cloud'（在线 AI） | 'ollama' | 'lmstudio'
     'ai_cloud_profile': {},         # 切换本地模型前自动快照的在线 AI 配置（保留 URL / API Key / 模型）

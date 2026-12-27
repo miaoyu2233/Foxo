@@ -26,6 +26,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -38,6 +39,7 @@ import com.foxo.android.config.FoxoSettings
 import com.foxo.android.config.MotionLevel
 import com.foxo.android.config.PerformanceTier
 import com.foxo.android.config.TranslationMode
+import com.foxo.android.config.resolveAiPresetConsoleUrl
 import com.foxo.android.translation.AiTranslator
 import com.foxo.android.ui.FoxoStrings
 import com.foxo.android.ui.design.FoxoBadgePill
@@ -175,10 +177,14 @@ private fun TranslationSettingsTab(
     onShowToast: (String, FoxoToastTone) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
+    val uriHandler = LocalUriHandler.current
     var presetsExpanded by remember { mutableStateOf(false) }
     var fetchingModels by remember { mutableStateOf(false) }
     var fetchedModels by remember { mutableStateOf<List<String>>(emptyList()) }
     var showModelsModal by remember { mutableStateOf(false) }
+    val officialApiUrl = remember(settings.ai.baseUrl) {
+        resolveAiPresetConsoleUrl(settings.ai.baseUrl)
+    }
 
     Column(
         modifier = Modifier
@@ -216,10 +222,28 @@ private fun TranslationSettingsTab(
             }
         }
 
-        // AI Quick Presets collapsible bar
+        // AI Quick Presets collapsible bar + Official API console jump
         FoxoCascadeItem(index = 1, triggerKey = SettingsSubTab.TRANSLATION, onlyOnce = true) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FoxoSectionDivider(title = strings.sectionAiPresets)
+                FoxoSectionDivider(
+                    title = strings.sectionAiPresets,
+                    trailing = if (officialApiUrl.isNotEmpty()) {
+                        {
+                            FoxoSecondaryButton(
+                                text = strings.officialApi,
+                                onClick = {
+                                    if (officialApiUrl.startsWith("https://")) {
+                                        runCatching { uriHandler.openUri(officialApiUrl) }
+                                    }
+                                },
+                                accentSoft = true,
+                                minHeight = 30.dp,
+                            )
+                        }
+                    } else {
+                        null
+                    },
+                )
                 FoxoCollapsibleBar(
                     title = strings.sectionAiPresets,
                     subtitle = strings.presetsSubtitle,

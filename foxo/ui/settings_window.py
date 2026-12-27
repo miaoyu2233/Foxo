@@ -29,6 +29,7 @@ from PySide6.QtWidgets import (
 from foxo import __version__
 from foxo.config import (
     config, save_config, DEFAULT_CONFIG, DEFAULT_HOTKEYS, AI_PRESETS,
+    AI_PRESET_CONSOLE_URLS, get_ai_preset_console_url,
     LOCAL_AI_BACKENDS, PROJECT_ROOT,
     AUTHOR_NAME, AUTHOR_BILIBILI_URL, IS_FROZEN, APP_DIR, LOGS_DIR,
 )
@@ -1889,9 +1890,11 @@ class SettingsPanel(QFrame):
         self._local_detect_token = 0
         self._local_detect_results = {}
         self._ai_mode_seg = None
+        self._ai_official_api_btn = None
         self._local_status_dot = None
         self._local_status_lbl = None
         self._local_detect_btn = None
+        self._local_site_btn = None
         self._local_model_combo = None
         self._local_endpoint_lbl = None
         self._retiring_threads = set()
@@ -1923,9 +1926,11 @@ class SettingsPanel(QFrame):
         self._ocr_model_status_label = None
         self._ocr_model_btn = None
         self._ai_mode_seg = None
+        self._ai_official_api_btn = None
         self._local_status_dot = None
         self._local_status_lbl = None
         self._local_detect_btn = None
+        self._local_site_btn = None
         self._local_model_combo = None
         self._local_endpoint_lbl = None
         self._about_widgets = {}
@@ -2302,9 +2307,11 @@ class SettingsPanel(QFrame):
         self._ocr_model_status_label = None
         self._ocr_model_btn = None
         self._ai_mode_seg = None
+        self._ai_official_api_btn = None
         self._local_status_dot = None
         self._local_status_lbl = None
         self._local_detect_btn = None
+        self._local_site_btn = None
         self._local_model_combo = None
         self._local_endpoint_lbl = None
         self._about_widgets = {}
@@ -2834,6 +2841,22 @@ class SettingsPanel(QFrame):
         detect_btn.clicked.connect(lambda _checked=False, b=backend: self._start_local_ai_detect(b))
         self._local_detect_btn = detect_btn
         st_row.addWidget(detect_btn, 0, Qt.AlignVCenter)
+
+        site_url = get_ai_preset_console_url(
+            '本地 LM Studio' if backend == 'lmstudio' else '本地 Ollama',
+            display_url,
+        )
+        site_btn = AnimatedSecondaryButton(tr('官网'), variant='outline', radius=8)
+        site_btn.setFont(ui_font(9.2, QFont.Bold))
+        site_btn.setFixedHeight(32)
+        site_btn.clicked.connect(
+            lambda _checked=False, u=site_url: (
+                QDesktopServices.openUrl(QUrl(u)) if str(u or '').startswith('https://') else None
+            )
+        )
+        site_btn.setVisible(bool(site_url and site_url.startswith('https://')))
+        self._local_site_btn = site_btn
+        st_row.addWidget(site_btn, 0, Qt.AlignVCenter)
         card_lay.addLayout(st_row)
 
         # 已检测模型下拉行（无需手动输入，已加载模型标注「（已加载）」）
@@ -2949,9 +2972,11 @@ class SettingsPanel(QFrame):
             return
         self._model_fetch_token += 1
         self._local_detect_token += 1
+        self._ai_official_api_btn = None
         self._local_status_dot = None
         self._local_status_lbl = None
         self._local_detect_btn = None
+        self._local_site_btn = None
         self._local_model_combo = None
         self._local_endpoint_lbl = None
         self._clear_layout(self.api_layout)
@@ -3020,8 +3045,15 @@ class SettingsPanel(QFrame):
 
             ai_cfg = config.get('ai', {})
 
-            # 快捷预设置于 API 密钥上方（去框化分节标题 + 默认收起的展开式表格选择器）
-            preset_lbl = SectionDivider(tr('快捷预设（一键填充接口与模型）'))
+            # 快捷预设置于 API 密钥上方（去框化分节标题 + 右侧「官方 API」直达按钮 + 默认收起的展开式表格选择器）
+            official_api_btn = AnimatedSecondaryButton(tr('官方 API'), variant='outline', radius=8)
+            official_api_btn.setFont(ui_font(8.8, QFont.Bold))
+            official_api_btn.setFixedHeight(28)
+            official_api_btn.setMinimumWidth(84)
+            official_api_btn.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+            self._ai_official_api_btn = official_api_btn
+
+            preset_lbl = SectionDivider(tr('快捷预设（一键填充接口与模型）'), right_widgets=[official_api_btn])
             self._ai_preset_label = preset_lbl
             self.api_layout.addWidget(preset_lbl)
 
@@ -3237,6 +3269,21 @@ class SettingsPanel(QFrame):
                     toggle_btn.set_content(tr('自定义配置'), cur_m or cur_u, badge, active=False)
                     preset_table.clearSelection()
                     preset_table.setCurrentCell(-1, -1)
+
+                console_url = get_ai_preset_console_url(matched_name, cur_u)
+                has_console = bool(console_url and console_url.startswith('https://'))
+                official_api_btn.setProperty('_console_url', console_url if has_console else '')
+                official_api_btn.setVisible(has_console)
+                official_api_btn.setEnabled(has_console)
+
+            def _open_official_api():
+                url = str(official_api_btn.property('_console_url') or '').strip()
+                if not url:
+                    url = get_ai_preset_console_url('', ea.text().strip())
+                if url and url.startswith('https://'):
+                    QDesktopServices.openUrl(QUrl(url))
+
+            official_api_btn.clicked.connect(_open_official_api)
 
             def _set_presets_expanded(expanded: bool, animate: bool = True):
                 expanded = bool(expanded)

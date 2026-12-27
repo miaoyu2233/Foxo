@@ -262,6 +262,8 @@ _TRANSLATIONS = {
     '自定义配置': {'en': 'Custom'},
     '共 {n} 项': {'en': '{n} presets'},
     '收起': {'en': 'Collapse'},
+    '官方 API': {'en': 'Official API'},
+    '官网': {'en': 'Website'},
     '百炼 Qwen-Flash': {'en': 'DashScope Qwen-Flash'},
     '百炼 Qwen-MT': {'en': 'DashScope Qwen-MT'},
     'DeepSeek Flash': {'en': 'DeepSeek Flash'},

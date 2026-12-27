@@ -269,6 +269,8 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
             '在线 AI',
             '本地 Ollama',
             '本地 LM Studio',
+            '官方 API',
+            '官网',
             '自动检测本机 Ollama 服务与已下载模型，无需填写地址或 API Key，本地推理自动绕过系统代理。',
             '自动检测本机 LM Studio 服务与已加载模型，无需填写地址或 API Key，本地推理自动绕过系统代理。',
             '本地 {name} 自动检测',
@@ -1329,6 +1331,88 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
             if win is not None:
                 win.overlay.close()
                 win.close()
+                self.app.processEvents()
+
+    def test_deepseek_default_and_official_api_jump_button(self):
+        """验证默认 AI 为 DeepSeek Flash（无默认徽标）以及快捷预设旁「官方 API」跳转按钮的显示/隐藏与 URL 校验"""
+        import copy
+        from PySide6.QtCore import QUrl
+        from foxo.config import DEFAULT_CONFIG, AI_PRESETS, AI_PRESET_CONSOLE_URLS
+
+        self.assertEqual(DEFAULT_CONFIG['ai']['base_url'], 'https://api.deepseek.com/v1')
+        self.assertEqual(DEFAULT_CONFIG['ai']['model'], 'deepseek-flash')
+        self.assertEqual(AI_PRESETS[0][0], 'DeepSeek Flash')
+        self.assertNotIn('默认', AI_PRESETS[0][0])
+        self.assertNotIn('default', AI_PRESETS[0][0].lower())
+        self.assertNotIn('recommend', AI_PRESETS[0][0].lower())
+
+        orig_lang = get_language()
+        orig_mode = config.get('ai_mode', 'cloud')
+        orig_ai = copy.deepcopy(config.get('ai', {}))
+        config['ai_mode'] = 'cloud'
+        config['ai'] = dict(DEFAULT_CONFIG['ai'])
+
+        panel = None
+        try:
+            with patch('foxo.config.save_config'), \
+                 patch('foxo.ui.settings_window.save_config'), \
+                 patch('foxo.ui.settings_window.QDesktopServices.openUrl') as mock_open:
+                set_language('zh')
+                panel = SettingsPanel(logo_icon=QIcon())
+                panel.setAttribute(Qt.WA_DontShowOnScreen, True)
+                panel.show()
+                panel._switch_tab('provider')
+                self.app.processEvents()
+
+                # 默认 DeepSeek Flash：标题不含「默认」/「Default」，「官方 API」按钮可见且点击跳转 DeepSeek 控制台
+                self.assertEqual(panel._ai_preset_toggle_btn._title, 'DeepSeek Flash')
+                self.assertNotIn('默认', panel._ai_preset_toggle_btn._title)
+                self.assertNotIn('Default', panel._ai_preset_toggle_btn._title)
+                btn = panel._ai_official_api_btn
+                self.assertIsNotNone(btn)
+                self.assertFalse(btn.isHidden())
+                self.assertTrue(btn.isEnabled())
+
+                btn.click()
+                self.app.processEvents()
+                mock_open.assert_called_once_with(QUrl('https://platform.deepseek.com/api_keys'))
+
+                # 切换其他主流预设（百炼 / OpenAI / Gemini）：点击分别跳转各自官方 https:// API 页面
+                for preset_name in ('百炼 Qwen-Flash', 'OpenAI', 'Google Gemini'):
+                    mock_open.reset_mock()
+                    row_idx = [p[0] for p in AI_PRESETS].index(preset_name)
+                    panel._ai_preset_table.cellClicked.emit(row_idx, 0)
+                    self.app.processEvents()
+                    self.assertFalse(btn.isHidden())
+                    self.assertTrue(btn.isEnabled())
+                    btn.click()
+                    self.app.processEvents()
+                    expected_url = AI_PRESET_CONSOLE_URLS[preset_name]
+                    self.assertTrue(expected_url.startswith('https://'))
+                    mock_open.assert_called_once_with(QUrl(expected_url))
+
+                # 自定义未知地址：按钮干净隐藏且不会触发跳转
+                mock_open.reset_mock()
+                panel._ai_url_edit.setText('https://my-unknown-custom-relay.example/v1')
+                self.app.processEvents()
+                self.assertTrue(btn.isHidden())
+                self.assertFalse(btn.isEnabled())
+
+                # 切回 DeepSeek 自定义模型名：按 host 仍能匹配并显示官方 API 按钮
+                panel._ai_url_edit.setText('https://api.deepseek.com/v1')
+                panel._ai_model_combo.setCurrentText('deepseek-chat')
+                self.app.processEvents()
+                self.assertFalse(btn.isHidden())
+                self.assertTrue(btn.isEnabled())
+                btn.click()
+                mock_open.assert_called_once_with(QUrl('https://platform.deepseek.com/api_keys'))
+        finally:
+            config['ai_mode'] = orig_mode
+            config['ai'] = orig_ai
+            with patch('foxo.config.save_config'):
+                set_language(orig_lang)
+            if panel is not None:
+                panel.close()
                 self.app.processEvents()
 
 
