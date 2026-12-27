@@ -87,6 +87,18 @@ class MainActivityLaunchSmokeTest {
         findFirstMatchingNode("AI 快捷预设", "AI Quick Presets").performScrollTo().performClick()
         composeRule.waitForIdle()
 
+        // Switch to Local / LAN AI mode and verify tutorial link, Ollama/LM Studio, and Auto Detect controls
+        findFirstMatchingNode("本地 / 局域网", "Local / LAN").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        findFirstMatchingNode("本地部署教程", "Local Setup Guide").performScrollTo().assertIsDisplayed()
+        findFirstMatchingNode("Ollama").performScrollTo().assertIsDisplayed()
+        findFirstMatchingNode("LM Studio").performScrollTo().assertIsDisplayed()
+        findFirstMatchingNode("自动检测", "检测中...", "Auto Detect", "Detecting...").performScrollTo().assertIsDisplayed()
+        findFirstMatchingNode("本机 127.0.0.1", "Local 127.0.0.1").performScrollTo().assertIsDisplayed()
+        // Switch back to Online AI mode
+        findFirstMatchingNode("在线 AI", "Online AI").performScrollTo().performClick()
+        composeRule.waitForIdle()
+
         findFirstMatchingNode("性能识别", "Performance").performClick()
         composeRule.waitForIdle()
         findFirstMatchingNode("SQLite 翻译缓存", "SQLite Translation Cache").performScrollTo().assertIsDisplayed()

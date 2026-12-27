@@ -1229,7 +1229,7 @@ class PackBuilder(
         }
 
         fun defaultHttpClient(): OkHttpClient {
-            return FoxoHttpClient.baseClient.newBuilder()
+            return FoxoHttpClient.httpsOnlyClient.newBuilder()
                 .connectTimeout(15, TimeUnit.SECONDS)
                 .readTimeout(90, TimeUnit.SECONDS)
                 .writeTimeout(30, TimeUnit.SECONDS)

@@ -93,7 +93,7 @@ private sealed class PreToken : Comparable<PreToken> {
 }
 
 class FoxoUpdater(
-    private val client: OkHttpClient = FoxoHttpClient.baseClient.newBuilder()
+    private val client: OkHttpClient = FoxoHttpClient.httpsOnlyClient.newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .followRedirects(true)

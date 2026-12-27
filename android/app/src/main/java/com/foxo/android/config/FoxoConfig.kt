@@ -5,7 +5,9 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.compose.runtime.Immutable
+import com.foxo.android.translation.NetworkSecurityGuard
 import org.json.JSONObject
+import java.net.URI
 import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
@@ -193,6 +195,108 @@ data class RegionRect(
     }
 }
 
+const val ANDROID_LOCAL_AI_TUTORIAL_URL = "https://miaoyu2233.github.io/Foxo/?platform=mobile#m-local-ai"
+const val LOCAL_AI_DEFAULT_HOST = "127.0.0.1"
+const val LOCAL_AI_BACKEND_OLLAMA = "ollama"
+const val LOCAL_AI_BACKEND_LMSTUDIO = "lmstudio"
+
+fun normalizeLocalAiBackend(raw: String?): String {
+    return if (raw?.trim()?.lowercase() == LOCAL_AI_BACKEND_LMSTUDIO) {
+        LOCAL_AI_BACKEND_LMSTUDIO
+    } else {
+        LOCAL_AI_BACKEND_OLLAMA
+    }
+}
+
+fun defaultPortForLocalBackend(backend: String): Int {
+    return if (normalizeLocalAiBackend(backend) == LOCAL_AI_BACKEND_LMSTUDIO) 1234 else 11434
+}
+
+fun buildLocalAiBaseUrl(backend: String, hostOrUrl: String): String {
+    val normBackend = normalizeLocalAiBackend(backend)
+    val defaultPort = defaultPortForLocalBackend(normBackend)
+    val raw = hostOrUrl.trim().ifEmpty { LOCAL_AI_DEFAULT_HOST }
+    val withScheme = if (raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true)) {
+        raw
+    } else {
+        "http://$raw"
+    }
+    val uri = try {
+        URI(withScheme)
+    } catch (_: Exception) {
+        return "http://$LOCAL_AI_DEFAULT_HOST:$defaultPort/v1"
+    }
+    val scheme = uri.scheme?.lowercase()?.takeIf { it == "http" || it == "https" } ?: "http"
+    val host = uri.host?.trim().orEmpty().ifEmpty { LOCAL_AI_DEFAULT_HOST }
+    val formattedHost = if (':' in host && !host.startsWith("[")) "[$host]" else host
+    val portPart = when {
+        uri.port > 0 -> ":${uri.port}"
+        scheme == "https" -> ""
+        else -> ":$defaultPort"
+    }
+    val rawPath = uri.path.orEmpty().trimEnd('/')
+    val apiPath = when {
+        rawPath.endsWith("/chat/completions", ignoreCase = true) -> rawPath.removeSuffix("/chat/completions").ifEmpty { "/v1" }
+        rawPath.endsWith("/v1", ignoreCase = true) -> rawPath
+        rawPath.isEmpty() -> "/v1"
+        else -> "$rawPath/v1"
+    }
+    return "$scheme://$formattedHost$portPart$apiPath"
+}
+
+fun inferLocalBackendFromUrl(url: String?): String? {
+    val raw = url?.trim().orEmpty()
+    if (raw.isEmpty() || !NetworkSecurityGuard.isLoopbackOrPrivateLanUrl(raw)) return null
+    val uri = try {
+        URI(raw)
+    } catch (_: Exception) {
+        return null
+    }
+    return when (uri.port) {
+        11434 -> LOCAL_AI_BACKEND_OLLAMA
+        1234 -> LOCAL_AI_BACKEND_LMSTUDIO
+        else -> null
+    }
+}
+
+fun extractLocalHostFromUrl(url: String?): String {
+    val raw = url?.trim().orEmpty()
+    if (raw.isEmpty()) return LOCAL_AI_DEFAULT_HOST
+    val uri = try {
+        URI(raw)
+    } catch (_: Exception) {
+        return LOCAL_AI_DEFAULT_HOST
+    }
+    val host = uri.host?.trim().orEmpty().ifEmpty { return LOCAL_AI_DEFAULT_HOST }
+    val port = uri.port
+    return if (port > 0 && port != 11434 && port != 1234) "$host:$port" else host
+}
+
+@Immutable
+data class AiCloudProfile(
+    val baseUrl: String = "https://api.deepseek.com/v1",
+    val apiKey: String = "",
+    val model: String = "deepseek-flash",
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("base_url", baseUrl)
+        put("api_key", apiKey)
+        put("model", model)
+    }
+
+    companion object {
+        fun fromJson(obj: JSONObject?): AiCloudProfile {
+            if (obj == null) return AiCloudProfile()
+            val defaults = AiCloudProfile()
+            return AiCloudProfile(
+                baseUrl = obj.optString("base_url", defaults.baseUrl).ifBlank { defaults.baseUrl },
+                apiKey = obj.optString("api_key", ""),
+                model = obj.optString("model", defaults.model).ifBlank { defaults.model },
+            )
+        }
+    }
+}
+
 @Immutable
 data class AiConfig(
     val baseUrl: String = "https://api.deepseek.com/v1",
@@ -214,6 +318,10 @@ data class FoxoSettings(
     val performanceTier: PerformanceTier = PerformanceTier.HIGH,
     val motionLevel: MotionLevel = MotionLevel.COMFORT,
     val ai: AiConfig = AiConfig(),
+    val aiMode: String = "cloud",
+    val localAiBackend: String = LOCAL_AI_BACKEND_OLLAMA,
+    val localAiHost: String = LOCAL_AI_DEFAULT_HOST,
+    val aiCloudProfile: AiCloudProfile = AiCloudProfile(),
     val activeGamePack: String = "azur_promilia",
     val packFuzzyThreshold: Int = 86,
     val srcLang: String = "ja",
@@ -236,6 +344,9 @@ data class FoxoSettings(
             maxConcurrency = ai.maxConcurrency.coerceIn(2, 32),
             turboChunkSize = ai.turboChunkSize.coerceIn(1, 12),
         ),
+        aiMode = normalizeAiMode(aiMode),
+        localAiBackend = normalizeLocalAiBackend(localAiBackend),
+        localAiHost = localAiHost.trim().ifEmpty { LOCAL_AI_DEFAULT_HOST },
         packFuzzyThreshold = packFuzzyThreshold.coerceIn(50, 100),
         srcLang = normalizeSrcLang(srcLang),
         opacityPercent = opacityPercent.coerceIn(30, 80),
@@ -243,6 +354,46 @@ data class FoxoSettings(
         longPressMs = longPressMs.coerceIn(600L, 3500L),
         regionRect = regionRect.normalized(),
     )
+
+    fun switchAiMode(targetMode: String): FoxoSettings {
+        val normTarget = normalizeAiMode(targetMode)
+        val curMode = normalizeAiMode(aiMode)
+        if (normTarget == curMode) return clamped()
+        return if (normTarget == "local") {
+            val savedCloud = if (!NetworkSecurityGuard.isLoopbackOrPrivateLanUrl(ai.baseUrl)) {
+                AiCloudProfile(
+                    baseUrl = ai.baseUrl.ifBlank { aiCloudProfile.baseUrl },
+                    apiKey = ai.apiKey,
+                    model = ai.model.ifBlank { aiCloudProfile.model },
+                )
+            } else {
+                aiCloudProfile
+            }
+            val backend = normalizeLocalAiBackend(localAiBackend)
+            val host = localAiHost.trim().ifEmpty { LOCAL_AI_DEFAULT_HOST }
+            copy(
+                aiMode = "local",
+                localAiBackend = backend,
+                localAiHost = host,
+                aiCloudProfile = savedCloud,
+                ai = ai.copy(
+                    baseUrl = buildLocalAiBaseUrl(backend, host),
+                    apiKey = "",
+                    model = if (NetworkSecurityGuard.isLoopbackOrPrivateLanUrl(ai.baseUrl)) ai.model else "",
+                ),
+            ).clamped()
+        } else {
+            val restored = aiCloudProfile
+            copy(
+                aiMode = "cloud",
+                ai = ai.copy(
+                    baseUrl = restored.baseUrl.ifBlank { "https://api.deepseek.com/v1" },
+                    apiKey = restored.apiKey,
+                    model = restored.model.ifBlank { "deepseek-flash" },
+                ),
+            ).clamped()
+        }
+    }
 
     fun toJsonString(): String {
         val safe = clamped()
@@ -264,6 +415,10 @@ data class FoxoSettings(
             put("performance_tier", safe.performanceTier.wireKey)
             put("animation_level", safe.motionLevel.wireKey)
             put("ai", aiJson)
+            put("ai_mode", safe.aiMode)
+            put("local_ai_backend", safe.localAiBackend)
+            put("local_ai_host", safe.localAiHost)
+            put("ai_cloud_profile", safe.aiCloudProfile.toJson())
             put("active_game_pack", safe.activeGamePack)
             put("pack_fuzzy_threshold", safe.packFuzzyThreshold)
             put("src_lang", safe.srcLang)
@@ -290,12 +445,38 @@ data class FoxoSettings(
             return if (v in SUPPORTED_SRC_LANGS) v else "ja"
         }
 
+        fun normalizeAiMode(raw: String?): String {
+            return if (raw?.trim()?.lowercase() == "local") "local" else "cloud"
+        }
+
         fun fromJsonString(raw: String?): FoxoSettings {
             if (raw.isNullOrBlank()) return FoxoSettings()
             return try {
                 val root = JSONObject(raw)
                 val aiObj = root.optJSONObject("ai")
                 val defaults = FoxoSettings()
+                val parsedBaseUrl = aiObj?.optString("base_url", defaults.ai.baseUrl) ?: defaults.ai.baseUrl
+                val inferredLocalBackend = inferLocalBackendFromUrl(parsedBaseUrl)
+                val rawAiMode = if (root.has("ai_mode")) {
+                    normalizeAiMode(root.optString("ai_mode", "cloud"))
+                } else if (inferredLocalBackend != null) {
+                    "local"
+                } else {
+                    "cloud"
+                }
+                val rawLocalBackend = if (root.has("local_ai_backend")) {
+                    normalizeLocalAiBackend(root.optString("local_ai_backend", defaults.localAiBackend))
+                } else {
+                    inferredLocalBackend ?: defaults.localAiBackend
+                }
+                val rawLocalHost = if (root.has("local_ai_host")) {
+                    root.optString("local_ai_host", defaults.localAiHost).trim().ifEmpty { LOCAL_AI_DEFAULT_HOST }
+                } else if (inferredLocalBackend != null) {
+                    extractLocalHostFromUrl(parsedBaseUrl)
+                } else {
+                    defaults.localAiHost
+                }
+                val cloudProfile = AiCloudProfile.fromJson(root.optJSONObject("ai_cloud_profile"))
                 FoxoSettings(
                     language = "zh",
                     onboardingCompleted = root.optBoolean("onboarding_completed", defaults.onboardingCompleted),
@@ -304,7 +485,7 @@ data class FoxoSettings(
                     performanceTier = PerformanceTier.fromWireKey(root.optString("performance_tier", defaults.performanceTier.wireKey)),
                     motionLevel = MotionLevel.fromWireKey(root.optString("animation_level", defaults.motionLevel.wireKey)),
                     ai = AiConfig(
-                        baseUrl = aiObj?.optString("base_url", defaults.ai.baseUrl) ?: defaults.ai.baseUrl,
+                        baseUrl = parsedBaseUrl,
                         apiKey = aiObj?.optString("api_key", defaults.ai.apiKey) ?: defaults.ai.apiKey,
                         model = aiObj?.optString("model", defaults.ai.model) ?: defaults.ai.model,
                         disableThinking = aiObj?.optBoolean("disable_thinking", defaults.ai.disableThinking) ?: defaults.ai.disableThinking,
@@ -313,6 +494,10 @@ data class FoxoSettings(
                         maxConcurrency = aiObj?.optInt("max_concurrency", defaults.ai.maxConcurrency) ?: defaults.ai.maxConcurrency,
                         turboChunkSize = aiObj?.optInt("turbo_chunk_size", defaults.ai.turboChunkSize) ?: defaults.ai.turboChunkSize,
                     ),
+                    aiMode = rawAiMode,
+                    localAiBackend = rawLocalBackend,
+                    localAiHost = rawLocalHost,
+                    aiCloudProfile = cloudProfile,
                     activeGamePack = root.optString("active_game_pack", defaults.activeGamePack),
                     packFuzzyThreshold = root.optInt("pack_fuzzy_threshold", defaults.packFuzzyThreshold),
                     srcLang = normalizeSrcLang(root.optString("src_lang", defaults.srcLang)),
@@ -398,46 +583,68 @@ class FoxoConfigStore(context: Context) {
 
     fun load(): FoxoSettings {
         val raw = prefs.getString(KEY_SETTINGS_JSON, null)
-        val base = FoxoSettings.fromJsonString(raw)
+        var base = FoxoSettings.fromJsonString(raw)
+        var migratedNeedSave = false
+
         val encKey = prefs.getString(KEY_ENCRYPTED_API_KEY, null)
         if (!encKey.isNullOrBlank()) {
             val decrypted = FoxoSecretCipher.decrypt(encKey)
             if (decrypted != null) {
-                return base.copy(ai = base.ai.copy(apiKey = decrypted)).clamped()
+                base = base.copy(ai = base.ai.copy(apiKey = decrypted))
             }
+        } else if (base.ai.apiKey.isNotEmpty()) {
+            migratedNeedSave = true
         }
-        // Migrate legacy plaintext api_key in settings_json into Android Keystore ciphertext when available.
-        if (base.ai.apiKey.isNotEmpty()) {
-            val migrated = FoxoSecretCipher.encrypt(base.ai.apiKey)
-            if (!migrated.isNullOrEmpty()) {
-                val redacted = base.copy(ai = base.ai.copy(apiKey = ""))
-                prefs.edit()
-                    .putString(KEY_SETTINGS_JSON, redacted.toJsonString())
-                    .putString(KEY_ENCRYPTED_API_KEY, migrated)
-                    .apply()
+
+        val encCloudKey = prefs.getString(KEY_ENCRYPTED_CLOUD_API_KEY, null)
+        if (!encCloudKey.isNullOrBlank()) {
+            val decrypted = FoxoSecretCipher.decrypt(encCloudKey)
+            if (decrypted != null) {
+                base = base.copy(aiCloudProfile = base.aiCloudProfile.copy(apiKey = decrypted))
             }
+        } else if (base.aiCloudProfile.apiKey.isNotEmpty()) {
+            migratedNeedSave = true
         }
-        return base
+
+        val resolved = base.clamped()
+        if (migratedNeedSave) {
+            save(resolved)
+        }
+        return resolved
     }
 
     fun save(settings: FoxoSettings): FoxoSettings {
         val normalized = settings.clamped()
         val rawApiKey = normalized.ai.apiKey
+        val rawCloudKey = normalized.aiCloudProfile.apiKey
         val editor = prefs.edit()
+
+        var persisted = normalized
         if (rawApiKey.isEmpty()) {
             editor.remove(KEY_ENCRYPTED_API_KEY)
-            editor.putString(KEY_SETTINGS_JSON, normalized.toJsonString())
         } else {
             val encrypted = FoxoSecretCipher.encrypt(rawApiKey)
             if (!encrypted.isNullOrEmpty()) {
-                val redacted = normalized.copy(ai = normalized.ai.copy(apiKey = ""))
-                editor.putString(KEY_SETTINGS_JSON, redacted.toJsonString())
+                persisted = persisted.copy(ai = persisted.ai.copy(apiKey = ""))
                 editor.putString(KEY_ENCRYPTED_API_KEY, encrypted)
             } else {
                 editor.remove(KEY_ENCRYPTED_API_KEY)
-                editor.putString(KEY_SETTINGS_JSON, normalized.toJsonString())
             }
         }
+
+        if (rawCloudKey.isEmpty()) {
+            editor.remove(KEY_ENCRYPTED_CLOUD_API_KEY)
+        } else {
+            val encryptedCloud = FoxoSecretCipher.encrypt(rawCloudKey)
+            if (!encryptedCloud.isNullOrEmpty()) {
+                persisted = persisted.copy(aiCloudProfile = persisted.aiCloudProfile.copy(apiKey = ""))
+                editor.putString(KEY_ENCRYPTED_CLOUD_API_KEY, encryptedCloud)
+            } else {
+                editor.remove(KEY_ENCRYPTED_CLOUD_API_KEY)
+            }
+        }
+
+        editor.putString(KEY_SETTINGS_JSON, persisted.toJsonString())
         editor.apply()
         return normalized
     }
@@ -446,5 +653,6 @@ class FoxoConfigStore(context: Context) {
         private const val PREFS_NAME = "foxo_settings_store"
         private const val KEY_SETTINGS_JSON = "settings_json"
         private const val KEY_ENCRYPTED_API_KEY = "ai_api_key_enc"
+        private const val KEY_ENCRYPTED_CLOUD_API_KEY = "ai_cloud_api_key_enc"
     }
 }

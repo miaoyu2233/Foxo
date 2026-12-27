@@ -11,6 +11,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.foxo.android.cache.TranslateCacheStore
 import com.foxo.android.config.FoxoSettings
+import com.foxo.android.config.buildLocalAiBaseUrl
+import com.foxo.android.config.normalizeLocalAiBackend
 import com.foxo.android.pack.GamePack
 import com.foxo.android.pack.GamePackSummary
 import com.foxo.android.pack.OnlinePacksUiState
@@ -25,6 +27,7 @@ import com.foxo.android.pack.RemotePackItem
 import com.foxo.android.pipeline.FoxoServiceBridge
 import com.foxo.android.translation.AiTranslator
 import com.foxo.android.translation.CancelToken
+import com.foxo.android.translation.LocalAiDetectResult
 import com.foxo.android.ui.FoxoStrings
 import com.foxo.android.ui.design.FoxoToastMessage
 import com.foxo.android.ui.design.FoxoToastTone
@@ -51,6 +54,11 @@ enum class MainTab(val key: String) {
     PACKS("packs"),
 }
 
+data class LocalAiUiState(
+    val detecting: Boolean = false,
+    val result: LocalAiDetectResult? = null,
+)
+
 class FoxoViewModel(
     appContext: Context,
     internal val container: AppContainer = FoxoApplication.appContainer(appContext),
@@ -65,6 +73,7 @@ class FoxoViewModel(
     private var packCatalogJob: Job? = null
     private var packSyncJob: Job? = null
     private var refreshPacksJob: Job? = null
+    private var localAiDetectJob: Job? = null
     private var packBuildCancelToken: CancelToken? = null
     private var autoCheckScheduled = false
     var deferredPermissionApk: File? = null
@@ -99,6 +108,8 @@ class FoxoViewModel(
         private set
     var pendingInstallApkEvent by mutableStateOf<File?>(null)
         private set
+    var localAiUiState by mutableStateOf(LocalAiUiState())
+        private set
 
     init {
         refreshGamePacksAsync()
@@ -115,6 +126,7 @@ class FoxoViewModel(
         packSyncCancelFlag.set(true)
         packSyncJob?.cancel()
         refreshPacksJob?.cancel()
+        localAiDetectJob?.cancel()
         mainHandler.removeCallbacksAndMessages(null)
         super.onCleared()
     }
@@ -197,6 +209,102 @@ class FoxoViewModel(
         val saved = container.configStore.save(updated)
         settingsState = saved
         FoxoServiceBridge.updateSettings(saved)
+    }
+
+    fun switchAiMode(targetMode: String) {
+        val switched = settingsState.switchAiMode(targetMode)
+        persistAndSyncSettings(switched)
+        if (switched.aiMode == "local") {
+            triggerDetectLocalAi(silent = true)
+        } else {
+            localAiDetectJob?.cancel()
+            localAiUiState = localAiUiState.copy(detecting = false)
+        }
+    }
+
+    fun selectLocalAiBackend(backend: String) {
+        val normBackend = normalizeLocalAiBackend(backend)
+        val cur = settingsState
+        val updated = cur.copy(
+            aiMode = "local",
+            localAiBackend = normBackend,
+            ai = cur.ai.copy(
+                baseUrl = buildLocalAiBaseUrl(normBackend, cur.localAiHost),
+                apiKey = "",
+            ),
+        )
+        persistAndSyncSettings(updated)
+        triggerDetectLocalAi(silent = true)
+    }
+
+    fun updateLocalAiHost(host: String, triggerDetect: Boolean = false) {
+        val cur = settingsState
+        val backend = normalizeLocalAiBackend(cur.localAiBackend)
+        val updated = cur.copy(
+            aiMode = "local",
+            localAiBackend = backend,
+            localAiHost = host,
+            ai = cur.ai.copy(
+                baseUrl = buildLocalAiBaseUrl(backend, host),
+                apiKey = "",
+            ),
+        )
+        persistAndSyncSettings(updated)
+        if (triggerDetect) {
+            triggerDetectLocalAi(silent = false)
+        }
+    }
+
+    fun selectLocalAiModel(modelId: String) {
+        val clean = modelId.trim()
+        if (clean.isEmpty()) return
+        persistAndSyncSettings(settingsState.copy(ai = settingsState.ai.copy(model = clean)))
+    }
+
+    fun triggerDetectLocalAi(silent: Boolean = false) {
+        val snap = settingsState
+        val backend = normalizeLocalAiBackend(snap.localAiBackend)
+        val host = snap.localAiHost
+        localAiDetectJob?.cancel()
+        localAiUiState = localAiUiState.copy(detecting = true)
+        localAiDetectJob = viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                container.aiTranslator.detectLocalAiService(
+                    backend = backend,
+                    hostOrUrl = host,
+                )
+            }
+            localAiUiState = LocalAiUiState(detecting = false, result = res)
+            val latest = settingsState
+            if (latest.aiMode == "local" && normalizeLocalAiBackend(latest.localAiBackend) == backend) {
+                val resolvedBaseUrl = res.baseUrl.ifBlank { buildLocalAiBaseUrl(backend, latest.localAiHost) }
+                val currentModelValid = latest.ai.model.isNotBlank() && latest.ai.model in res.models
+                val chosenModel = when {
+                    currentModelValid -> latest.ai.model
+                    res.recommendedModel.isNotBlank() -> res.recommendedModel
+                    else -> latest.ai.model
+                }
+                if (resolvedBaseUrl != latest.ai.baseUrl || chosenModel != latest.ai.model) {
+                    persistAndSyncSettings(
+                        latest.copy(
+                            ai = latest.ai.copy(
+                                baseUrl = resolvedBaseUrl,
+                                apiKey = "",
+                                model = chosenModel,
+                            ),
+                        ),
+                    )
+                }
+            }
+            if (!silent) {
+                if (res.ok) {
+                    val label = if (backend == "lmstudio") "LM Studio" else "Ollama"
+                    showToast("已连接 $label，发现 ${res.models.size} 个可用模型", FoxoToastTone.SUCCESS)
+                } else if (res.error.isNotBlank()) {
+                    showToast(res.error, FoxoToastTone.ERROR)
+                }
+            }
+        }
     }
 
     fun selectPack(packId: String) {

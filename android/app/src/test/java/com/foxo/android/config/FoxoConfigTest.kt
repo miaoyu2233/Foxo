@@ -130,4 +130,54 @@ class FoxoConfigTest {
         assertEquals("ja", FoxoSettings.normalizeSrcLang("ja"))
         assertEquals("ja", FoxoSettings.normalizeSrcLang(""))
     }
+
+    @Test
+    fun cloudAndLocalAiModeSwitchPreservesCloudProfileAndNormalizesLanHosts() {
+        val cloud = FoxoSettings(
+            ai = AiConfig(
+                baseUrl = "https://api.deepseek.com/v1",
+                apiKey = "sk-secret-cloud-key",
+                model = "deepseek-flash",
+            ),
+            aiMode = "cloud",
+            localAiBackend = LOCAL_AI_BACKEND_OLLAMA,
+            localAiHost = "192.168.1.100",
+        )
+
+        val local = cloud.switchAiMode("local")
+        assertEquals("local", local.aiMode)
+        assertEquals("http://192.168.1.100:11434/v1", local.ai.baseUrl)
+        assertEquals("", local.ai.apiKey)
+        assertEquals("https://api.deepseek.com/v1", local.aiCloudProfile.baseUrl)
+        assertEquals("sk-secret-cloud-key", local.aiCloudProfile.apiKey)
+        assertEquals("deepseek-flash", local.aiCloudProfile.model)
+
+        // JSON round-trip preserves local mode & cloud profile
+        val decodedLocal = FoxoSettings.fromJsonString(local.toJsonString())
+        assertEquals("local", decodedLocal.aiMode)
+        assertEquals("ollama", decodedLocal.localAiBackend)
+        assertEquals("192.168.1.100", decodedLocal.localAiHost)
+        assertEquals("sk-secret-cloud-key", decodedLocal.aiCloudProfile.apiKey)
+
+        // Switching back to cloud restores saved cloud profile
+        val restored = decodedLocal.switchAiMode("cloud")
+        assertEquals("cloud", restored.aiMode)
+        assertEquals("https://api.deepseek.com/v1", restored.ai.baseUrl)
+        assertEquals("sk-secret-cloud-key", restored.ai.apiKey)
+        assertEquals("deepseek-flash", restored.ai.model)
+
+        // Legacy JSON with localhost:1234 and no ai_mode auto-infers local lmstudio
+        val legacy = FoxoSettings.fromJsonString(
+            """{"ai":{"base_url":"http://192.168.1.8:1234/v1","model":"local-qwen"}}""",
+        )
+        assertEquals("local", legacy.aiMode)
+        assertEquals("lmstudio", legacy.localAiBackend)
+        assertEquals("192.168.1.8", legacy.localAiHost)
+
+        // URL builder checks
+        assertEquals("http://192.168.1.5:11434/v1", buildLocalAiBaseUrl("ollama", "192.168.1.5"))
+        assertEquals("http://192.168.1.5:1234/v1", buildLocalAiBaseUrl("lmstudio", "192.168.1.5"))
+        assertEquals("http://127.0.0.1:8080/v1", buildLocalAiBaseUrl("ollama", "127.0.0.1:8080"))
+        assertEquals("https://lan.example.com/v1", buildLocalAiBaseUrl("ollama", "https://lan.example.com"))
+    }
 }

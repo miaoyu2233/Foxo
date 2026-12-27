@@ -1397,6 +1397,7 @@
       <div class="provider-tabs" role="tablist" aria-label="移动版 AI 服务商教程切换">
         <button class="provider-tab active" type="button" role="tab" aria-selected="true" data-provider-tab="deepseek">方案 A：DeepSeek 官方 API</button>
         <button class="provider-tab" type="button" role="tab" aria-selected="false" data-provider-tab="qwen">方案 B：阿里云百炼 Qwen</button>
+        <button class="provider-tab" type="button" role="tab" aria-selected="false" data-provider-tab="m-local-ai">方案 C：局域网电脑 / 本机部署</button>
       </div>
 
       <div class="provider-panel active" role="tabpanel" data-provider-panel="deepseek">
@@ -1487,6 +1488,51 @@
             </div>
           </li>
         </ol>
+      </div>
+
+      <div class="provider-panel" id="m-local-ai" role="tabpanel" data-provider-panel="m-local-ai">
+        <div class="callout">
+          <div class="callout-title">如何选择适合自己的本地模型？</div>
+          <p><strong>具体下载哪款本地模型与量化大小，请根据电脑的显卡显存、系统内存（或手机可用内存）以及目标游玩语言（日语 / 韩语 / 英语）自行询问 AI</strong>，让 AI 结合你的硬件配置推荐合适的模型与量化版本。本教程不固定绑定任何具体模型。</p>
+        </div>
+
+        <h3 style="margin-top: 14px; font-size: 15px;">方式一：连接同一 Wi-Fi 下电脑的 Ollama / LM Studio（推荐，零手机发热、零 API 费用）</h3>
+        <ol class="steps-list">
+          <li class="step-item">
+            <span class="step-num">1</span>
+            <div class="step-body">
+              <strong>在电脑安装推理软件并下载模型：</strong>在电脑安装 <a href="https://ollama.com/download" target="_blank" rel="noopener">Ollama</a> 或 <a href="https://lmstudio.ai/" target="_blank" rel="noopener">LM Studio</a>；具体选用哪款模型与量化档位，请结合电脑显存/内存和主要游玩语言自行询问 AI 后再下载或加载。
+            </div>
+          </li>
+          <li class="step-item">
+            <span class="step-num">2</span>
+            <div class="step-body">
+              <strong>在电脑开启局域网访问并放行防火墙：</strong>
+              <ul class="bullet-list" style="margin-top: 6px;">
+                <li><strong>Ollama：</strong>在系统环境变量中设置 <code>OLLAMA_HOST=0.0.0.0</code> 后重启 Ollama，并在 Windows 防火墙放行 <code>11434</code> 端口。</li>
+                <li><strong>LM Studio：</strong>打开左侧 <strong>Developer（本地服务器）</strong>，勾选 <strong>Serve on Local Network（允许局域网访问）</strong> 并点击 <strong>Start Server</strong>（默认端口 <code>1234</code>），确保防火墙放行该端口。</li>
+              </ul>
+            </div>
+          </li>
+          <li class="step-item">
+            <span class="step-num">3</span>
+            <div class="step-body">
+              <strong>查看电脑局域网 IP：</strong>确保手机与电脑连接同一个 Wi-Fi，在电脑命令行执行 <code>ipconfig</code>，记下无线局域网（WLAN / Wi-Fi）对应的 <strong>IPv4 地址</strong>（通常形如 <code>192.168.x.x</code>）。
+            </div>
+          </li>
+          <li class="step-item">
+            <span class="step-num">4</span>
+            <div class="step-body">
+              <strong>在手机 Foxo 自动检测连接：</strong>打开手机端 <strong>设置 -> 翻译源</strong>，将顶部切换为 <strong>本地 / 局域网</strong>，选择 <strong>Ollama</strong> 或 <strong>LM Studio</strong>，填入电脑局域网 IP 后点击 <strong>自动检测</strong>，即可自动识别可用模型（<strong>无需 API Key</strong>，自动绕过系统代理且仅允许私网明文 HTTP）。
+            </div>
+          </li>
+        </ol>
+
+        <h3 style="margin-top: 16px; font-size: 15px;">方式二：连接手机本机推理端口（<code>127.0.0.1</code>，进阶用户）</h3>
+        <div class="callout callout-accent" style="margin-top: 8px;">
+          <div class="callout-title">手机本机推理说明与内存提醒</div>
+          <p>如果你已在手机本机通过 Termux 或第三方本地推理工具启动了 OpenAI 兼容服务端口，在 <strong>设置 -> 翻译源 -> 本地 / 局域网</strong> 点击 <strong>本机 127.0.0.1</strong> 快捷填入并点击 <strong>自动检测</strong> 即可连接。注意：同时运行大型 3D 手游与手机本机大模型会显著增加内存占用与发热，日常游玩建议优先使用局域网电脑或在线 API。</p>
+        </div>
       </div>
       </div>
     </section>
@@ -1639,9 +1685,20 @@
 
       function applyLocalProviderHash(hash, shouldScroll) {
         var clean = (hash || '').replace(/^#/, '');
-        var tabName = clean === 'local-ollama' ? 'ollama' : (clean === 'local-lmstudio' ? 'lmstudio' : '');
+        var secId = '';
+        var tabName = '';
+        if (clean === 'local-ollama') {
+          secId = 'api';
+          tabName = 'ollama';
+        } else if (clean === 'local-lmstudio') {
+          secId = 'api';
+          tabName = 'lmstudio';
+        } else if (clean === 'm-local-ai') {
+          secId = 'm-api';
+          tabName = 'm-local-ai';
+        }
         if (!tabName) return false;
-        var apiSec = document.getElementById('api');
+        var apiSec = document.getElementById(secId);
         var group = apiSec ? apiSec.querySelector('.provider-tab-group') : null;
         if (group) {
           activateProviderTab(group, tabName);

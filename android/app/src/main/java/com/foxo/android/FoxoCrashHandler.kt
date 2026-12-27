@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Build
 import android.util.Log
 import com.foxo.android.cache.TranslateCacheStore
+import com.foxo.android.translation.NetworkSecurityGuard
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import java.io.File
@@ -20,10 +21,17 @@ import java.util.concurrent.atomic.AtomicBoolean
 object FoxoHttpClient {
     val baseClient: OkHttpClient by lazy {
         OkHttpClient.Builder()
+            .addInterceptor(NetworkSecurityGuard.createCleartextGuardInterceptor(allowPrivateLanHttp = true))
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)
             .writeTimeout(15, TimeUnit.SECONDS)
             .connectionPool(ConnectionPool(16, 60, TimeUnit.SECONDS))
+            .build()
+    }
+
+    val httpsOnlyClient: OkHttpClient by lazy {
+        baseClient.newBuilder()
+            .addInterceptor(NetworkSecurityGuard.createCleartextGuardInterceptor(allowPrivateLanHttp = false))
             .build()
     }
 }

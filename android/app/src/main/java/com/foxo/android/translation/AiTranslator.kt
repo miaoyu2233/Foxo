@@ -2,6 +2,11 @@ package com.foxo.android.translation
 
 import com.foxo.android.FoxoHttpClient
 import com.foxo.android.config.FoxoSettings
+import com.foxo.android.config.LOCAL_AI_BACKEND_LMSTUDIO
+import com.foxo.android.config.LOCAL_AI_BACKEND_OLLAMA
+import com.foxo.android.config.LOCAL_AI_DEFAULT_HOST
+import com.foxo.android.config.defaultPortForLocalBackend
+import com.foxo.android.config.normalizeLocalAiBackend
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -9,6 +14,7 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.net.Proxy
 import java.net.URI
 import java.text.Normalizer
 import java.util.Collections
@@ -47,6 +53,17 @@ data class AiChunkResult(
     val translations: Map<Int, String>,
     val error: String = "",
     val metrics: AiLatencyMetrics? = null,
+)
+
+data class LocalAiDetectResult(
+    val ok: Boolean,
+    val running: Boolean,
+    val backend: String,
+    val baseUrl: String,
+    val models: List<String> = emptyList(),
+    val loadedModels: List<String> = emptyList(),
+    val recommendedModel: String = "",
+    val error: String = "",
 )
 
 class CancelToken {
@@ -498,6 +515,7 @@ object AiPromptBuilder {
         disableThinking: Boolean = true,
     ): JSONObject {
         if (!disableThinking) return payload
+        if (NetworkSecurityGuard.isLoopbackOrPrivateLanUrl(baseUrl)) return payload
         val urlL = baseUrl.lowercase()
         val modelL = model.lowercase()
         when {
@@ -714,6 +732,11 @@ object AiPromptBuilder {
 class AiTranslator(
     private val httpClient: OkHttpClient = defaultHttpClient(),
 ) {
+    private val directLocalClient: OkHttpClient by lazy {
+        httpClient.newBuilder()
+            .proxy(Proxy.NO_PROXY)
+            .build()
+    }
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
     private val warmupLock = Any()
     private val warmedOrigins = HashMap<String, Long>()
@@ -721,6 +744,14 @@ class AiTranslator(
     private val jsonModeUnsupported = HashSet<String>()
     private val latencyLock = Any()
     private var lastLatency = AiLatencyMetrics()
+
+    private fun clientForUrl(url: String): OkHttpClient {
+        return if (NetworkSecurityGuard.isLoopbackOrPrivateLanUrl(url)) {
+            directLocalClient
+        } else {
+            httpClient
+        }
+    }
 
     fun getLastLatency(): AiLatencyMetrics = synchronized(latencyLock) { lastLatency }
 
@@ -741,7 +772,8 @@ class AiTranslator(
         val scheme = uri.scheme?.lowercase() ?: return
         if (scheme != "http" && scheme != "https") return
         val host = uri.host?.lowercase() ?: return
-        if (host == "localhost" || host == "127.0.0.1" || host == "::1") return
+        if (NetworkSecurityGuard.isLoopbackOrPrivateLanHost(host)) return
+        if (scheme == "http") return
         val authority = uri.rawAuthority ?: return
         val origin = "$scheme://$authority"
         val now = System.currentTimeMillis()
@@ -773,6 +805,11 @@ class AiTranslator(
             url.endsWith("/models") -> url
             else -> "$url/models"
         }
+        try {
+            NetworkSecurityGuard.requireHttpsUnlessPrivateLan(endpoint)
+        } catch (e: SecurityException) {
+            return emptyList<String>() to (e.message ?: "不允许使用明文 HTTP 连接公网地址")
+        }
         return try {
             val reqBuilder = Request.Builder()
                 .url(endpoint)
@@ -781,7 +818,7 @@ class AiTranslator(
             if (apiKey.isNotBlank()) {
                 reqBuilder.header("Authorization", "Bearer ${apiKey.trim()}")
             }
-            httpClient.newCall(reqBuilder.build()).execute().use { resp ->
+            clientForUrl(endpoint).newCall(reqBuilder.build()).execute().use { resp ->
                 if (resp.code == 401 || resp.code == 403) {
                     return emptyList<String>() to "认证失败，请检查 API Key 是否正确"
                 }
@@ -830,14 +867,19 @@ class AiTranslator(
         val model = settings.ai.model.trim()
         if (model.isEmpty()) return AiChunkResult(emptyMap(), "未配置 AI 模型")
 
-        val urlNorm = settings.ai.baseUrl.ifBlank { "https://api.openai.com/v1" }.trim().trimEnd('/')
-        val isLocal = "localhost" in urlNorm || "127.0.0.1" in urlNorm
+        val urlNorm = settings.ai.baseUrl.ifBlank { "https://api.deepseek.com/v1" }.trim().trimEnd('/')
+        val isLocal = NetworkSecurityGuard.isLoopbackOrPrivateLanUrl(urlNorm)
         val apiKey = settings.ai.apiKey.trim()
         if (apiKey.isEmpty() && !isLocal) {
             return AiChunkResult(emptyMap(), "未配置 AI API Key")
         }
 
         val endpoint = if (urlNorm.endsWith("/chat/completions")) urlNorm else "$urlNorm/chat/completions"
+        try {
+            NetworkSecurityGuard.requireHttpsUnlessPrivateLan(endpoint)
+        } catch (e: SecurityException) {
+            return AiChunkResult(emptyMap(), e.message ?: "不允许使用明文 HTTP 连接公网地址")
+        }
         val batchJsonLen = AiPromptBuilder.buildBatchJsonPayload(batch).length
         val userContent = AiPromptBuilder.buildUserPayloadText(batch, relevantGlossary)
         val maxTokCap = if (batch.size >= 12) 4096 else 2048
@@ -1142,7 +1184,7 @@ class AiTranslator(
         if (apiKey.isNotEmpty()) {
             builder.header("Authorization", "Bearer $apiKey")
         }
-        val call = httpClient.newCall(builder.build())
+        val call = clientForUrl(endpoint).newCall(builder.build())
         cancelToken?.register(call)
         return try {
             val response = call.execute()
@@ -1255,7 +1297,259 @@ class AiTranslator(
         return msg.take(160)
     }
 
+    fun detectLocalAiService(
+        backend: String,
+        hostOrUrl: String,
+        timeoutMs: Long = 2500L,
+    ): LocalAiDetectResult {
+        val normBackend = normalizeLocalAiBackend(backend)
+        val defaultPort = defaultPortForLocalBackend(normBackend)
+        val rawInput = hostOrUrl.trim().ifEmpty { LOCAL_AI_DEFAULT_HOST }
+        val withScheme = if (rawInput.startsWith("http://", ignoreCase = true) ||
+            rawInput.startsWith("https://", ignoreCase = true)
+        ) {
+            rawInput
+        } else {
+            "http://$rawInput"
+        }
+
+        val parsedUri = try {
+            URI(withScheme)
+        } catch (_: Exception) {
+            return LocalAiDetectResult(
+                ok = false,
+                running = false,
+                backend = normBackend,
+                baseUrl = "",
+                error = "地址格式无效，请填写局域网 IP（如 192.168.1.100）或 127.0.0.1",
+            )
+        }
+
+        val scheme = parsedUri.scheme?.lowercase().orEmpty()
+        val host = parsedUri.host?.trim().orEmpty()
+        if ((scheme != "http" && scheme != "https") || host.isEmpty()) {
+            return LocalAiDetectResult(
+                ok = false,
+                running = false,
+                backend = normBackend,
+                baseUrl = "",
+                error = "地址格式无效，请填写局域网 IP（如 192.168.1.100）或 127.0.0.1",
+            )
+        }
+        if (scheme == "http" && !NetworkSecurityGuard.isLoopbackOrPrivateLanHost(host)) {
+            return LocalAiDetectResult(
+                ok = false,
+                running = false,
+                backend = normBackend,
+                baseUrl = "",
+                error = "仅允许使用 HTTP 连接本机或局域网私有 IP（127.0.0.1 / 192.168.x.x / 10.x.x.x / 172.16-31.x.x），公网地址请使用 HTTPS。",
+            )
+        }
+
+        val formattedHost = if (':' in host && !host.startsWith("[")) "[$host]" else host
+        val portPart = when {
+            parsedUri.port > 0 -> ":${parsedUri.port}"
+            scheme == "https" -> ""
+            else -> ":$defaultPort"
+        }
+        val origin = "$scheme://$formattedHost$portPart"
+        val baseUrl = "$origin/v1"
+        val isLoopback = host.equals("localhost", ignoreCase = true) ||
+            host == "::1" ||
+            host.startsWith("127.")
+
+        val probeClient = httpClient.newBuilder()
+            .proxy(Proxy.NO_PROXY)
+            .connectTimeout(timeoutMs.coerceIn(500L, 10_000L), TimeUnit.MILLISECONDS)
+            .readTimeout(timeoutMs.coerceIn(500L, 10_000L), TimeUnit.MILLISECONDS)
+            .writeTimeout(timeoutMs.coerceIn(500L, 10_000L), TimeUnit.MILLISECONDS)
+            .build()
+
+        fun probeJson(path: String): Pair<Boolean, JSONObject?> {
+            val targetUrl = "$origin$path"
+            return try {
+                val req = Request.Builder()
+                    .url(targetUrl)
+                    .header("Accept", "application/json")
+                    .get()
+                    .build()
+                probeClient.newCall(req).execute().use { resp ->
+                    val bodyStr = resp.body?.string().orEmpty()
+                    if (!resp.isSuccessful || bodyStr.isBlank()) {
+                        (resp.code in 200..499) to null
+                    } else {
+                        true to try {
+                            JSONObject(bodyStr)
+                        } catch (_: Exception) {
+                            null
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                false to null
+            }
+        }
+
+        val loaded = LinkedHashSet<String>()
+        val allModels = LinkedHashSet<String>()
+        val embeddingIds = HashSet<String>()
+        var reachable = false
+
+        if (normBackend == LOCAL_AI_BACKEND_OLLAMA) {
+            val (psOk, psJson) = probeJson("/api/ps")
+            if (psOk) reachable = true
+            psJson?.optJSONArray("models")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val m = arr.optJSONObject(i) ?: continue
+                    val id = m.optString("name", "").ifBlank { m.optString("model", "") }.trim()
+                    if (id.isNotEmpty()) {
+                        loaded.add(id)
+                        allModels.add(id)
+                    }
+                }
+            }
+
+            val (tagsOk, tagsJson) = probeJson("/api/tags")
+            if (tagsOk) reachable = true
+            tagsJson?.optJSONArray("models")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val m = arr.optJSONObject(i) ?: continue
+                    val id = m.optString("name", "").ifBlank { m.optString("model", "") }.trim()
+                    if (id.isNotEmpty()) {
+                        allModels.add(id)
+                    }
+                }
+            }
+
+            if (allModels.isEmpty()) {
+                val (v1Ok, v1Json) = probeJson("/v1/models")
+                if (v1Ok) reachable = true
+                extractOpenAiModelIds(v1Json, allModels)
+            }
+        } else {
+            val (v0Ok, v0Json) = probeJson("/api/v0/models")
+            if (v0Ok) reachable = true
+            v0Json?.optJSONArray("data")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    val m = arr.optJSONObject(i) ?: continue
+                    val id = m.optString("id", "").trim()
+                    if (id.isEmpty()) continue
+                    val type = m.optString("type", "").trim().lowercase()
+                    val state = m.optString("state", "").trim().lowercase()
+                    if (type == "embeddings" || type == "embedding") {
+                        embeddingIds.add(id)
+                    }
+                    if (state == "loaded") {
+                        loaded.add(id)
+                    }
+                    allModels.add(id)
+                }
+            }
+
+            val (v1Ok, v1Json) = probeJson("/v1/models")
+            if (v1Ok) reachable = true
+            extractOpenAiModelIds(v1Json, allModels)
+        }
+
+        if (!reachable) {
+            val backendTitle = if (normBackend == LOCAL_AI_BACKEND_LMSTUDIO) "LM Studio" else "Ollama"
+            val hint = if (isLoopback) {
+                "未检测到本机 $backendTitle 服务（$origin），请确认已在手机本机启动对应端口，或填入同一 Wi-Fi 下电脑的局域网 IP。"
+            } else if (normBackend == LOCAL_AI_BACKEND_LMSTUDIO) {
+                "无法连接局域网 LM Studio（$origin）。请确认电脑与手机在同一 Wi-Fi，在 LM Studio 开启「允许局域网访问（Serve on Local Network）」并放行防火墙端口。"
+            } else {
+                "无法连接局域网 Ollama（$origin）。请确认电脑与手机在同一 Wi-Fi，已设置环境变量 OLLAMA_HOST=0.0.0.0 重启 Ollama，并放行防火墙 $defaultPort 端口。"
+            }
+            return LocalAiDetectResult(
+                ok = false,
+                running = false,
+                backend = normBackend,
+                baseUrl = baseUrl,
+                error = hint,
+            )
+        }
+
+        val ordered = orderLocalModels(allModels.toList(), loaded, embeddingIds)
+        val recommended = ordered.firstOrNull { !isEmbeddingModelId(it, embeddingIds) }
+            ?: ordered.firstOrNull().orEmpty()
+        val loadedOrdered = ordered.filter { it in loaded }
+
+        if (ordered.isEmpty()) {
+            val backendTitle = if (normBackend == LOCAL_AI_BACKEND_LMSTUDIO) "LM Studio" else "Ollama"
+            val emptyHint = if (normBackend == LOCAL_AI_BACKEND_LMSTUDIO) {
+                "已连接 $backendTitle，但尚未加载或发现可用模型。请在电脑端 LM Studio 中先加载一个对话模型后再重新检测。"
+            } else {
+                "已连接 $backendTitle，但尚未拉取任何模型。请先在电脑端下载模型后再重新检测。"
+            }
+            return LocalAiDetectResult(
+                ok = false,
+                running = true,
+                backend = normBackend,
+                baseUrl = baseUrl,
+                models = emptyList(),
+                loadedModels = emptyList(),
+                recommendedModel = "",
+                error = emptyHint,
+            )
+        }
+
+        return LocalAiDetectResult(
+            ok = true,
+            running = true,
+            backend = normBackend,
+            baseUrl = baseUrl,
+            models = ordered,
+            loadedModels = loadedOrdered,
+            recommendedModel = recommended,
+            error = "",
+        )
+    }
+
+    private fun extractOpenAiModelIds(json: JSONObject?, out: LinkedHashSet<String>) {
+        if (json == null) return
+        val arr = json.optJSONArray("data") ?: json.optJSONArray("models") ?: return
+        for (i in 0 until arr.length()) {
+            val item = arr.opt(i)
+            val id = when (item) {
+                is String -> item.trim()
+                is JSONObject -> item.optString("id", "").ifBlank { item.optString("name", "") }.trim()
+                else -> ""
+            }
+            if (id.isNotEmpty()) out.add(id)
+        }
+    }
+
+    private fun isEmbeddingModelId(modelId: String, explicitEmbeddings: Set<String>): Boolean {
+        if (modelId in explicitEmbeddings) return true
+        val low = modelId.lowercase()
+        return EMBEDDING_MODEL_KEYWORDS.any { it in low }
+    }
+
+    private fun orderLocalModels(
+        models: List<String>,
+        loaded: Set<String>,
+        explicitEmbeddings: Set<String>,
+    ): List<String> {
+        val loadedChat = ArrayList<String>()
+        val otherChat = ArrayList<String>()
+        val loadedEmbed = ArrayList<String>()
+        val otherEmbed = ArrayList<String>()
+        for (m in models) {
+            val isEmb = isEmbeddingModelId(m, explicitEmbeddings)
+            val isLoaded = m in loaded
+            when {
+                isLoaded && !isEmb -> loadedChat.add(m)
+                !isLoaded && !isEmb -> otherChat.add(m)
+                isLoaded && isEmb -> loadedEmbed.add(m)
+                else -> otherEmbed.add(m)
+            }
+        }
+        return loadedChat + otherChat + loadedEmbed + otherEmbed
+    }
+
     companion object {
+        private val EMBEDDING_MODEL_KEYWORDS = listOf("embed", "bge-", "rerank", "e5-", "gte-")
+
         fun defaultHttpClient(): OkHttpClient = FoxoHttpClient.baseClient.newBuilder()
             .connectTimeout(10, TimeUnit.SECONDS)
             .readTimeout(25, TimeUnit.SECONDS)

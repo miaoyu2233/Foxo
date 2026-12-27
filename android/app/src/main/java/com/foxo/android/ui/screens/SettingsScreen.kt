@@ -31,14 +31,20 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.foxo.android.BuildConfig
+import com.foxo.android.LocalAiUiState
 import com.foxo.android.cache.CacheStats
 import com.foxo.android.cache.TranslateCacheStore
 import com.foxo.android.cache.formatSizeBytes
+import com.foxo.android.config.ANDROID_LOCAL_AI_TUTORIAL_URL
 import com.foxo.android.config.FOXO_AI_PRESETS
 import com.foxo.android.config.FoxoSettings
+import com.foxo.android.config.LOCAL_AI_BACKEND_LMSTUDIO
+import com.foxo.android.config.LOCAL_AI_BACKEND_OLLAMA
+import com.foxo.android.config.LOCAL_AI_DEFAULT_HOST
 import com.foxo.android.config.MotionLevel
 import com.foxo.android.config.PerformanceTier
 import com.foxo.android.config.TranslationMode
+import com.foxo.android.config.buildLocalAiBaseUrl
 import com.foxo.android.config.resolveAiPresetConsoleUrl
 import com.foxo.android.translation.AiTranslator
 import com.foxo.android.ui.FoxoStrings
@@ -50,6 +56,7 @@ import com.foxo.android.ui.design.FoxoCollapsibleBar
 import com.foxo.android.ui.design.FoxoColors
 import com.foxo.android.ui.design.FoxoDangerButton
 import com.foxo.android.ui.design.FoxoDialog
+import com.foxo.android.ui.design.FoxoDropdown
 import com.foxo.android.ui.design.FoxoDropdownModal
 import com.foxo.android.ui.design.FoxoHorizontalDivider
 import com.foxo.android.ui.design.FoxoPageTransition
@@ -95,6 +102,30 @@ fun SettingsScreen(
     onShowToast: (String, FoxoToastTone) -> Unit,
     modifier: Modifier = Modifier,
     targetSubTabRequest: Pair<String, Long>? = null,
+    localAiState: LocalAiUiState = LocalAiUiState(),
+    onSwitchAiMode: (String) -> Unit = { mode -> onUpdateSettings(settings.switchAiMode(mode)) },
+    onSelectLocalAiBackend: (String) -> Unit = { backend ->
+        onUpdateSettings(
+            settings.copy(
+                aiMode = "local",
+                localAiBackend = backend,
+                ai = settings.ai.copy(baseUrl = buildLocalAiBaseUrl(backend, settings.localAiHost), apiKey = ""),
+            ),
+        )
+    },
+    onUpdateLocalAiHost: (String, Boolean) -> Unit = { host, _ ->
+        onUpdateSettings(
+            settings.copy(
+                aiMode = "local",
+                localAiHost = host,
+                ai = settings.ai.copy(baseUrl = buildLocalAiBaseUrl(settings.localAiBackend, host), apiKey = ""),
+            ),
+        )
+    },
+    onDetectLocalAi: () -> Unit = {},
+    onSelectLocalAiModel: (String) -> Unit = { modelId ->
+        onUpdateSettings(settings.copy(ai = settings.ai.copy(model = modelId)))
+    },
 ) {
     var activeSubTab by remember { mutableStateOf(SettingsSubTab.TRANSLATION) }
 
@@ -137,7 +168,13 @@ fun SettingsScreen(
                     settings = settings,
                     aiTranslator = aiTranslator,
                     strings = strings,
+                    localAiState = localAiState,
                     onUpdateSettings = onUpdateSettings,
+                    onSwitchAiMode = onSwitchAiMode,
+                    onSelectLocalAiBackend = onSelectLocalAiBackend,
+                    onUpdateLocalAiHost = onUpdateLocalAiHost,
+                    onDetectLocalAi = onDetectLocalAi,
+                    onSelectLocalAiModel = onSelectLocalAiModel,
                     onShowToast = onShowToast,
                 )
                 SettingsSubTab.PERFORMANCE -> PerformanceSettingsTab(
@@ -173,7 +210,13 @@ private fun TranslationSettingsTab(
     settings: FoxoSettings,
     aiTranslator: AiTranslator,
     strings: FoxoStrings,
+    localAiState: LocalAiUiState,
     onUpdateSettings: (FoxoSettings) -> Unit,
+    onSwitchAiMode: (String) -> Unit,
+    onSelectLocalAiBackend: (String) -> Unit,
+    onUpdateLocalAiHost: (String, Boolean) -> Unit,
+    onDetectLocalAi: () -> Unit,
+    onSelectLocalAiModel: (String) -> Unit,
     onShowToast: (String, FoxoToastTone) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -185,6 +228,13 @@ private fun TranslationSettingsTab(
     val officialApiUrl = remember(settings.ai.baseUrl) {
         resolveAiPresetConsoleUrl(settings.ai.baseUrl)
     }
+    val isLocalAiMode = settings.aiMode == "local"
+    val cloudPresets = remember {
+        FOXO_AI_PRESETS.filterNot {
+            it.baseUrl.startsWith("http://localhost", ignoreCase = true) ||
+                it.baseUrl.startsWith("http://127.0.0.1", ignoreCase = true)
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -193,7 +243,7 @@ private fun TranslationSettingsTab(
             .padding(bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
-        // Mode card
+        // Mode card (Online AI / Local Pack + Cloud vs Local/LAN AI switcher)
         FoxoCascadeItem(index = 0, triggerKey = SettingsSubTab.TRANSLATION, onlyOnce = true) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 FoxoSectionDivider(title = strings.sectionTransMode)
@@ -217,115 +267,282 @@ private fun TranslationSettingsTab(
                             fontWeight = FontWeight.Medium,
                             lineHeight = 17.sp,
                         )
+                    } else {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        FoxoHorizontalDivider()
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = strings.localAi.labelAiServiceType,
+                            color = FoxoColors.TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        FoxoSegmentedControl(
+                            options = listOf(
+                                "cloud" to strings.localAi.aiModeCloud,
+                                "local" to strings.localAi.aiModeLocal,
+                            ),
+                            selectedKey = if (isLocalAiMode) "local" else "cloud",
+                            onSelect = { key -> onSwitchAiMode(key) },
+                        )
                     }
                 }
             }
         }
 
-        // AI Quick Presets collapsible bar + Official API console jump
-        FoxoCascadeItem(index = 1, triggerKey = SettingsSubTab.TRANSLATION, onlyOnce = true) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FoxoSectionDivider(title = strings.sectionAiPresets)
-                FoxoCollapsibleBar(
-                    title = strings.sectionAiPresets,
-                    subtitle = strings.presetsSubtitle,
-                    badge = if (presetsExpanded) strings.presetsCollapseHint else strings.presetsExpandHint,
-                    expanded = presetsExpanded,
-                    onToggle = { presetsExpanded = !presetsExpanded },
-                ) {
-                    FoxoPresetList(
-                        presets = FOXO_AI_PRESETS,
-                        activeBaseUrl = settings.ai.baseUrl,
-                        activeModel = settings.ai.model,
-                        onSelect = { preset ->
-                            onUpdateSettings(
-                                settings.copy(
-                                    ai = settings.ai.copy(
-                                        baseUrl = preset.baseUrl,
-                                        model = preset.model,
-                                    )
-                                )
-                            )
-                            presetsExpanded = false
-                            onShowToast("${strings.presetAppliedToast}: ${preset.name}", FoxoToastTone.SUCCESS)
-                        },
-                    )
+        if (isLocalAiMode) {
+            // Local / LAN AI Server (Ollama & LM Studio)
+            FoxoCascadeItem(index = 1, triggerKey = SettingsSubTab.TRANSLATION, onlyOnce = true) {
+                val detectRes = localAiState.result
+                val la = strings.localAi
+                val backendLabel = if (settings.localAiBackend == LOCAL_AI_BACKEND_LMSTUDIO) {
+                    la.localAiBackendLmStudio
+                } else {
+                    la.localAiBackendOllama
                 }
-                if (officialApiUrl.isNotEmpty()) {
-                    FoxoSecondaryButton(
-                        text = strings.officialApi,
-                        onClick = {
-                            if (officialApiUrl.startsWith("https://")) {
-                                runCatching { uriHandler.openUri(officialApiUrl) }
-                            }
+                val resolvedEndpoint = detectRes?.baseUrl?.takeIf { it.isNotBlank() }
+                    ?: buildLocalAiBaseUrl(settings.localAiBackend, settings.localAiHost)
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FoxoSectionDivider(
+                        title = la.sectionLocalAi,
+                        trailing = {
+                            FoxoSecondaryButton(
+                                text = la.btnLocalAiTutorial,
+                                onClick = {
+                                    runCatching { uriHandler.openUri(ANDROID_LOCAL_AI_TUTORIAL_URL) }
+                                },
+                                accentSoft = true,
+                                minHeight = 30.dp,
+                            )
                         },
-                        accentSoft = true,
-                        minHeight = 36.dp,
-                        modifier = Modifier.fillMaxWidth(),
                     )
+                    FoxoCard {
+                        Text(
+                            text = la.labelLocalAiBackend,
+                            color = FoxoColors.TextSecondary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        FoxoSegmentedControl(
+                            options = listOf(
+                                LOCAL_AI_BACKEND_OLLAMA to la.localAiBackendOllama,
+                                LOCAL_AI_BACKEND_LMSTUDIO to la.localAiBackendLmStudio,
+                            ),
+                            selectedKey = settings.localAiBackend,
+                            onSelect = { key -> onSelectLocalAiBackend(key) },
+                        )
+
+                        Spacer(modifier = Modifier.height(12.dp))
+                        FoxoTextField(
+                            value = settings.localAiHost,
+                            onValueChange = { value -> onUpdateLocalAiHost(value, false) },
+                            label = la.labelLocalAiHost,
+                            placeholder = la.placeholderLocalAiHost,
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            FoxoSecondaryButton(
+                                text = la.btnFillLoopback,
+                                onClick = { onUpdateLocalAiHost(LOCAL_AI_DEFAULT_HOST, true) },
+                                minHeight = 36.dp,
+                                modifier = Modifier.weight(1f),
+                            )
+                            FoxoPrimaryButton(
+                                text = if (localAiState.detecting) la.detectingLocalAi else la.btnDetectLocalAi,
+                                enabled = !localAiState.detecting,
+                                onClick = onDetectLocalAi,
+                                minHeight = 36.dp,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(12.dp))
+                        FoxoHorizontalDivider()
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        val statusText = when {
+                            localAiState.detecting -> la.localAiStatusDetecting
+                            detectRes == null -> la.localAiStatusIdle
+                            detectRes.ok -> String.format(
+                                Locale.US,
+                                la.localAiStatusReadyFmt,
+                                backendLabel,
+                                detectRes.models.size,
+                            )
+                            else -> detectRes.error.ifBlank { la.localAiStatusIdle }
+                        }
+                        val statusColor = when {
+                            localAiState.detecting -> FoxoColors.AccentDark
+                            detectRes == null -> FoxoColors.TextSecondary
+                            detectRes.ok -> FoxoColors.Success
+                            else -> FoxoColors.Danger
+                        }
+                        val statusBg = when {
+                            localAiState.detecting -> FoxoColors.AccentBg
+                            detectRes == null -> FoxoColors.BgWindow
+                            detectRes.ok -> FoxoColors.SuccessBg
+                            else -> FoxoColors.DangerBg
+                        }
+                        val statusShape = RoundedCornerShape(10.dp)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(statusShape)
+                                .background(statusBg)
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                text = statusText,
+                                color = statusColor,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                lineHeight = 17.sp,
+                            )
+                        }
+
+                        val detectedModels = detectRes?.models.orEmpty()
+                        if (detectedModels.isNotEmpty()) {
+                            val loadedSet = detectRes?.loadedModels?.toSet().orEmpty()
+                            val modelOptions = detectedModels.map { mid ->
+                                val display = if (mid in loadedSet) {
+                                    "$mid${la.localAiModelLoadedTag}"
+                                } else {
+                                    mid
+                                }
+                                mid to display
+                            }
+                            Spacer(modifier = Modifier.height(12.dp))
+                            FoxoDropdown(
+                                label = la.localAiModelLabel,
+                                options = modelOptions,
+                                selectedKey = settings.ai.model.ifBlank { detectedModels.first() },
+                                onSelect = { selected -> onSelectLocalAiModel(selected) },
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = String.format(Locale.US, la.localAiEndpointFmt, resolvedEndpoint),
+                            color = FoxoColors.TextMuted,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            lineHeight = 16.sp,
+                        )
+                    }
                 }
             }
-        }
-
-        // API Endpoint, Key, Model + Fetch Models
-        FoxoCascadeItem(index = 2, triggerKey = SettingsSubTab.TRANSLATION, onlyOnce = true) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FoxoSectionDivider(title = strings.sectionApiConfig)
-                FoxoCard {
-                    FoxoTextField(
-                        value = settings.ai.baseUrl,
-                        onValueChange = { url ->
-                            onUpdateSettings(settings.copy(ai = settings.ai.copy(baseUrl = url)))
-                        },
-                        label = strings.labelBaseUrl,
-                        placeholder = strings.placeholderBaseUrl,
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    FoxoTextField(
-                        value = settings.ai.apiKey,
-                        onValueChange = { key ->
-                            onUpdateSettings(settings.copy(ai = settings.ai.copy(apiKey = key)))
-                        },
-                        label = strings.labelApiKey,
-                        placeholder = strings.placeholderApiKey,
-                        isPassword = true,
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
-                    FoxoTextField(
-                        value = settings.ai.model,
-                        onValueChange = { model ->
-                            onUpdateSettings(settings.copy(ai = settings.ai.copy(model = model)))
-                        },
-                        label = strings.labelModel,
-                        placeholder = strings.placeholderModel,
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End,
+        } else {
+            // AI Quick Presets collapsible bar + Official API console jump
+            FoxoCascadeItem(index = 1, triggerKey = SettingsSubTab.TRANSLATION, onlyOnce = true) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FoxoSectionDivider(title = strings.sectionAiPresets)
+                    FoxoCollapsibleBar(
+                        title = strings.sectionAiPresets,
+                        subtitle = strings.presetsSubtitle,
+                        badge = if (presetsExpanded) strings.presetsCollapseHint else strings.presetsExpandHint,
+                        expanded = presetsExpanded,
+                        onToggle = { presetsExpanded = !presetsExpanded },
                     ) {
-                        FoxoSecondaryButton(
-                            text = if (fetchingModels) strings.fetchingModels else strings.btnFetchModels,
-                            enabled = !fetchingModels,
-                            accentSoft = true,
-                            onClick = {
-                                fetchingModels = true
-                                scope.launch {
-                                    val (models, error) = withContext(Dispatchers.IO) {
-                                        aiTranslator.fetchModels(settings.ai.baseUrl, settings.ai.apiKey)
-                                    }
-                                    fetchingModels = false
-                                    if (models.isNotEmpty()) {
-                                        fetchedModels = models
-                                        showModelsModal = true
-                                        onShowToast("${strings.fetchedModelsToast} (${models.size})", FoxoToastTone.SUCCESS)
-                                    } else {
-                                        val msg = if (error.isNotBlank()) error else strings.fetchModelsFailedToast
-                                        onShowToast(msg, FoxoToastTone.ERROR)
-                                    }
-                                }
+                        FoxoPresetList(
+                            presets = cloudPresets,
+                            activeBaseUrl = settings.ai.baseUrl,
+                            activeModel = settings.ai.model,
+                            onSelect = { preset ->
+                                onUpdateSettings(
+                                    settings.copy(
+                                        ai = settings.ai.copy(
+                                            baseUrl = preset.baseUrl,
+                                            model = preset.model,
+                                        )
+                                    )
+                                )
+                                presetsExpanded = false
+                                onShowToast("${strings.presetAppliedToast}: ${preset.name}", FoxoToastTone.SUCCESS)
                             },
                         )
+                    }
+                    if (officialApiUrl.isNotEmpty()) {
+                        FoxoSecondaryButton(
+                            text = strings.officialApi,
+                            onClick = {
+                                if (officialApiUrl.startsWith("https://")) {
+                                    runCatching { uriHandler.openUri(officialApiUrl) }
+                                }
+                            },
+                            accentSoft = true,
+                            minHeight = 36.dp,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            }
+
+            // API Endpoint, Key, Model + Fetch Models
+            FoxoCascadeItem(index = 2, triggerKey = SettingsSubTab.TRANSLATION, onlyOnce = true) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FoxoSectionDivider(title = strings.sectionApiConfig)
+                    FoxoCard {
+                        FoxoTextField(
+                            value = settings.ai.baseUrl,
+                            onValueChange = { url ->
+                                onUpdateSettings(settings.copy(ai = settings.ai.copy(baseUrl = url)))
+                            },
+                            label = strings.labelBaseUrl,
+                            placeholder = strings.placeholderBaseUrl,
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        FoxoTextField(
+                            value = settings.ai.apiKey,
+                            onValueChange = { key ->
+                                onUpdateSettings(settings.copy(ai = settings.ai.copy(apiKey = key)))
+                            },
+                            label = strings.labelApiKey,
+                            placeholder = strings.placeholderApiKey,
+                            isPassword = true,
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        FoxoTextField(
+                            value = settings.ai.model,
+                            onValueChange = { model ->
+                                onUpdateSettings(settings.copy(ai = settings.ai.copy(model = model)))
+                            },
+                            label = strings.labelModel,
+                            placeholder = strings.placeholderModel,
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            FoxoSecondaryButton(
+                                text = if (fetchingModels) strings.fetchingModels else strings.btnFetchModels,
+                                enabled = !fetchingModels,
+                                accentSoft = true,
+                                onClick = {
+                                    fetchingModels = true
+                                    scope.launch {
+                                        val (models, error) = withContext(Dispatchers.IO) {
+                                            aiTranslator.fetchModels(settings.ai.baseUrl, settings.ai.apiKey)
+                                        }
+                                        fetchingModels = false
+                                        if (models.isNotEmpty()) {
+                                            fetchedModels = models
+                                            showModelsModal = true
+                                            onShowToast("${strings.fetchedModelsToast} (${models.size})", FoxoToastTone.SUCCESS)
+                                        } else {
+                                            val msg = if (error.isNotBlank()) error else strings.fetchModelsFailedToast
+                                            onShowToast(msg, FoxoToastTone.ERROR)
+                                        }
+                                    }
+                                },
+                            )
+                        }
                     }
                 }
             }

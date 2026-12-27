@@ -112,7 +112,7 @@ data class OnlinePacksUiState(
 
 class PackStore(
     private val storeDir: File? = null,
-    private val client: OkHttpClient = FoxoHttpClient.baseClient.newBuilder()
+    private val client: OkHttpClient = FoxoHttpClient.httpsOnlyClient.newBuilder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(20, TimeUnit.SECONDS)
         .followRedirects(true)

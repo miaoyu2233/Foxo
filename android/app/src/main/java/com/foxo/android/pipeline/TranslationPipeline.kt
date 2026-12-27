@@ -23,6 +23,7 @@ import com.foxo.android.translation.AiPromptBuilder
 import com.foxo.android.translation.AiTranslator
 import com.foxo.android.translation.CancelToken
 import com.foxo.android.translation.GlossaryScanner
+import com.foxo.android.translation.NetworkSecurityGuard
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -515,8 +516,7 @@ class TranslationPipeline(
             }
 
             // ONLINE mode: stream AI chunks with CancelToken abort support.
-            val urlNorm = settings.ai.baseUrl.trim().lowercase()
-            val isLocalHost = "localhost" in urlNorm || "127.0.0.1" in urlNorm
+            val isLocalHost = NetworkSecurityGuard.isLoopbackOrPrivateLanUrl(settings.ai.baseUrl)
             if (settings.ai.apiKey.isBlank() && !isLocalHost) {
                 val msg = if (settings.language == "en") {
                     "Configure AI API Key in Settings or switch to Local mode"

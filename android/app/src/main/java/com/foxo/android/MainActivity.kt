@@ -56,6 +56,7 @@ import com.foxo.android.config.TranslationMode
 import com.foxo.android.pack.PackSyncMode
 import com.foxo.android.pack.slugifyPackId
 import com.foxo.android.pipeline.FoxoServiceBridge
+import com.foxo.android.translation.NetworkSecurityGuard
 import com.foxo.android.ui.design.FoxoBadgePill
 import com.foxo.android.ui.design.FoxoColors
 import com.foxo.android.ui.design.FoxoDialog
@@ -247,6 +248,12 @@ class MainActivity : ComponentActivity() {
                                         onOpenReleasePage = { url -> openExternalUrl(url) },
                                         onShowToast = { msg, tone -> vm.showToast(msg, tone) },
                                         targetSubTabRequest = vm.settingsSubTabRequest,
+                                        localAiState = vm.localAiUiState,
+                                        onSwitchAiMode = { mode -> vm.switchAiMode(mode) },
+                                        onSelectLocalAiBackend = { backend -> vm.selectLocalAiBackend(backend) },
+                                        onUpdateLocalAiHost = { host, detect -> vm.updateLocalAiHost(host, detect) },
+                                        onDetectLocalAi = { vm.triggerDetectLocalAi(silent = false) },
+                                        onSelectLocalAiModel = { modelId -> vm.selectLocalAiModel(modelId) },
                                     )
                                     MainTab.PACKS -> PacksScreen(
                                         packs = vm.packsState,
@@ -481,8 +488,7 @@ class MainActivity : ComponentActivity() {
             viewModel.showToast(strings.toastAndroid14Fallback, FoxoToastTone.INFO)
         }
 
-        val isLocalEndpoint = "localhost" in settings.ai.baseUrl.lowercase() ||
-            "127.0.0.1" in settings.ai.baseUrl.lowercase()
+        val isLocalEndpoint = NetworkSecurityGuard.isLoopbackOrPrivateLanUrl(settings.ai.baseUrl)
         if (settings.translationMode == TranslationMode.ONLINE &&
             settings.ai.apiKey.isBlank() &&
             !isLocalEndpoint
