@@ -5091,17 +5091,15 @@ class SettingsPanel(QFrame):
         sel_key = str(config.get('ocr_jp_ui_model', 'default') or 'default')
         if sel_key not in ('default', 'v5_mobile', 'ja_ui', 'ja_server'):
             sel_key = 'default'
+        jp_row = getattr(self, '_jp_ui_model_row', None)
+        if jp_row is not None:
+            jp_row.setVisible(not is_ko)
         jp_combo = getattr(self, '_jp_ui_model_combo', None)
         if jp_combo is not None:
             jp_combo.setEnabled(not is_ko)
         desc_lbl = getattr(self, '_jp_ui_model_desc_label', None)
-        if desc_lbl is not None:
-            if is_ko:
-                desc_lbl.setText(tr(
-                    '当前识别语言为韩语，自动使用内置韩语 PP-OCRv5 轻量模型；上方日文模型选项仅在日语模式下生效。'
-                ))
-            else:
-                desc_lbl.setText(self._jp_ui_model_desc(sel_key))
+        if desc_lbl is not None and not is_ko:
+            desc_lbl.setText(self._jp_ui_model_desc(sel_key))
         if lbl is None or btn is None:
             return
         dml_enabled = bool(config.get('use_directml', True)) and _DIRECTML_AVAILABLE
@@ -5432,6 +5430,7 @@ class SettingsPanel(QFrame):
         jp_ctrl_col.addWidget(self._jp_ui_model_desc_label)
 
         jp_row.addWidget(jp_ctrl_col_w, 0, Qt.AlignRight | Qt.AlignTop)
+        self._jp_ui_model_row = jp_row_w
         target_layout.addWidget(jp_row_w)
 
         self._add_ocr_gpu_model_bar(target_layout)
@@ -5456,7 +5455,7 @@ class SettingsPanel(QFrame):
             self._add_engine_selectors(c)
 
             simple_items = [
-                ('显卡加速 OCR (DirectML)', '使用独显/核显加速 RapidOCR 日文模型识别，兼顾高精度与低延迟',
+                ('显卡加速 OCR (DirectML)', '使用独显/核显加速 RapidOCR 模型识别，兼顾高精度与低延迟',
                     'use_directml', True, _DIRECTML_AVAILABLE),
                 ('翻译结果缓存', 'SQLite 持久化缓存翻译结果，重复内容 0 延迟',
                     'enable_cache', True, _CACHE_AVAILABLE),

@@ -237,6 +237,7 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
             '使用内置日文 OCR 与日语通用词典；仅匹配源语言为日语的游戏词库包，F10 剪贴板自动中译日。',
             '使用内置韩语 PP-OCRv5 模型与韩语通用词典，保留韩语词间空格；切换语言不会修改当前游戏词库或清除缓存，F10 剪贴板自动中译韩。',
             '当前识别语言为韩语，自动使用内置韩语 PP-OCRv5 轻量模型；上方日文模型选项仅在日语模式下生效。',
+            '使用独显/核显加速 RapidOCR 模型识别，兼顾高精度与低延迟',
             'Windows 原生 WinRT OCR（韩语 ko-KR）',
             '使用系统 WinRT',
             '韩语 PP-OCRv5 已就绪',
@@ -897,14 +898,23 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
                     tr('剪贴板翻译（中 -> 韩）'),
                 )
 
-                # 性能页在韩语模式下显示韩语 PP-OCRv5 状态并禁用日文专用下拉框
+                # 性能页在韩语模式下隐藏日文专用下拉行（简约与专业模式均生效），仅保留韩语 PP-OCRv5 状态栏
                 sp = win.settings_panel
                 with patch('foxo.ui.settings_window.is_korean_rec_model_ready', return_value=True):
+                    sp.set_settings_mode('simple', animate=False)
                     sp._switch_tab('perf')
                     self.app.processEvents()
-                    self.assertFalse(sp._jp_ui_model_combo.isEnabled())
-                    self.assertIn('韩语', sp._jp_ui_model_desc_label.text())
+                    self.assertTrue(sp._jp_ui_model_row.isHidden())
                     self.assertIn('韩语 PP-OCRv5', sp._ocr_model_status_label.text())
+
+                    sp.set_settings_mode('pro', animate=False)
+                    sp._switch_tab('perf')
+                    self.app.processEvents()
+                    self.assertTrue(sp._jp_ui_model_row.isHidden())
+                    self.assertIn('韩语 PP-OCRv5', sp._ocr_model_status_label.text())
+
+                    sp.set_settings_mode('simple', animate=False)
+                    self.app.processEvents()
 
                 # 快捷键页在韩语模式下同步展示中 -> 韩
                 sp._switch_tab('hotkeys')
@@ -933,7 +943,7 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
                     self.app.processEvents()
                 self.assertEqual(mock_ext.call_args.kwargs.get('src_lang'), 'ko')
 
-                # 切回日语：恢复日文下拉框与中 -> 日标签，词库依旧不变
+                # 切回日语：恢复日文下拉行显示与中 -> 日标签（简约与专业模式均生效），词库依旧不变
                 win.set_src_lang('ja', animate=False)
                 self.app.processEvents()
                 self.assertEqual(config['src_lang'], 'ja')
@@ -943,7 +953,15 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
                 self.assertEqual(win._header_tagline_lbl.text(), tr('日语游戏实时原地翻译'))
                 sp._switch_tab('perf')
                 self.app.processEvents()
+                self.assertFalse(sp._jp_ui_model_row.isHidden())
                 self.assertTrue(sp._jp_ui_model_combo.isEnabled())
+                sp.set_settings_mode('pro', animate=False)
+                sp._switch_tab('perf')
+                self.app.processEvents()
+                self.assertFalse(sp._jp_ui_model_row.isHidden())
+                self.assertTrue(sp._jp_ui_model_combo.isEnabled())
+                sp.set_settings_mode('simple', animate=False)
+                self.app.processEvents()
                 self.assertEqual(
                     win._home_hotkey_descs['clipboard_translate'].text(),
                     tr('剪贴板翻译（中 -> 日）'),

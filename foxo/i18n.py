@@ -782,6 +782,9 @@ _TRANSLATIONS = {
     '使用独显/核显加速 RapidOCR 日文模型识别，兼顾高精度与低延迟': {
         'en': 'Accelerate RapidOCR JP recognition with dedicated or integrated GPU for high accuracy and low latency'
     },
+    '使用独显/核显加速 RapidOCR 模型识别，兼顾高精度与低延迟': {
+        'en': 'Accelerate RapidOCR recognition with discrete/integrated GPU for high accuracy and low latency'
+    },
     '使用独显/核显加速 RapidOCR，免去纯 CPU 高耗时推理': {
         'en': 'Accelerate RapidOCR on GPU to avoid heavy CPU inference overhead'
     },
