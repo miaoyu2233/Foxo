@@ -376,6 +376,7 @@ from foxo.ui.widgets import (
     style_combobox_popup,
     style_completer_popup,
     apply_light_theme,
+    ensure_app_tooltip_style,
     ui_font,
     ui_font_qss,
     mono_font,
@@ -828,18 +829,66 @@ def _is_thread_running(thread) -> bool:
         return False
 
 
+_TEST_SAMPLE_BY_LANG = {
+    'ja': '剣を振るい、目の前の敵を倒せ！\nHPが残り少ないです。回復アイテムを使ってください。',
+    'ko': '검을 휘둘러 눈앞의 적을 쓰러뜨려라!\nHP가 얼마 남지 않았습니다. 회복 아이템을 사용해 주세요.',
+    'en': 'Swing your blade and defeat the enemy ahead!\nYour HP is running low. Please use a healing item.',
+}
+
+_SRC_LANG_DISPLAY = {
+    'ja': '日语',
+    'ko': '韩语',
+    'en': '英语',
+}
+
+
+def _normalize_src_lang(raw_lang=None) -> str:
+    val = str(raw_lang if raw_lang is not None else config.get('src_lang', 'ja') or 'ja').strip().lower()
+    return val if val in ('ja', 'ko', 'en') else 'ja'
+
+
+def _format_pack_lang_pair(src_lang: str, dest_lang: str = 'zh-CN') -> str:
+    src_norm = str(src_lang or 'ja').strip().lower()
+    src_name = _SRC_LANG_DISPLAY.get(src_norm, src_lang or '日语')
+    dest_norm = str(dest_lang or 'zh-CN').strip().lower()
+    dest_name = '简体中文' if dest_norm in ('zh', 'zh-cn', 'zh_cn', 'zh-hans') else str(dest_lang or '简体中文')
+    return f'{src_name} -> {dest_name}'
+
+
+def _check_online_ai_preflight() -> tuple[bool, str]:
+    """在线翻译/测试前校验当前 AI 配置是否就绪，避免隐藏窗口后空跑失败"""
+    if config.get('translation_mode', 'online') == 'local':
+        return True, ''
+    if config.get('translation_source', 'ai') != 'ai':
+        return True, ''
+    ai_cfg = config.get('ai') or {}
+    base_url = str(ai_cfg.get('base_url', '') or '').strip()
+    api_key = str(ai_cfg.get('api_key', '') or '').strip()
+    model = str(ai_cfg.get('model', '') or '').strip()
+    ai_mode = str(config.get('ai_mode', 'cloud') or 'cloud').strip().lower()
+    if ai_mode in ('lmstudio', 'ollama'):
+        if not model:
+            bname = 'LM Studio' if ai_mode == 'lmstudio' else 'Ollama'
+            return False, f'本地 {bname} 尚未检测到可用模型，请先在「设置 -> 翻译源」启动服务并完成检测'
+        return True, ''
+    if not model or (not api_key and not is_local_ai_url(base_url)):
+        return False, '请先在「设置 -> 翻译源」填写 API Key 与模型名，或切换至「本地翻译」离线模式'
+    return True, ''
+
+
 class _TestTranslationThread(QThread):
-    """后台线程执行设置页「测试日译中效果」，实时上报首字延迟与生成速度"""
+    """后台线程执行设置页「测试翻译效果」，实时上报首字延迟与生成速度"""
     done = Signal(str)
     latency = Signal(str, int, int)
     first_token = Signal(int)
     partial = Signal(str)
     completed = Signal(dict)
 
-    def __init__(self, text, provider, parent=None):
+    def __init__(self, text, provider, src_lang=None, parent=None):
         super().__init__(parent)
         self._text = text
         self._provider = provider
+        self._src_lang = _normalize_src_lang(src_lang)
         self._cancel_event = threading.Event()
 
     def cancel(self):
@@ -857,7 +906,7 @@ class _TestTranslationThread(QThread):
                 api_key = (ai_cfg.get('api_key', '') or '').strip()
                 base_url = (ai_cfg.get('base_url', '') or '').strip()
                 model = (ai_cfg.get('model', '') or '').strip()
-                sys_prompt = build_ai_system_prompt('ja', 'zh-CN', is_batch=True)
+                sys_prompt = build_ai_system_prompt(self._src_lang, 'zh-CN', is_batch=True)
                 metrics_out = {}
                 stream_buf = []
 
@@ -872,7 +921,7 @@ class _TestTranslationThread(QThread):
                     self.partial.emit(''.join(stream_buf))
 
                 out, err = translate_ai_chunk(
-                    [(0, self._text)], sys_prompt, 'ja', 'zh-CN',
+                    [(0, self._text)], sys_prompt, self._src_lang, 'zh-CN',
                     api_key=api_key, base_url=base_url, model=model,
                     metrics_out=metrics_out,
                     cancel_event=self._cancel_event,
@@ -939,7 +988,7 @@ class _TestTranslationThread(QThread):
                 return
 
             from foxo.translation import estimate_token_count
-            res = translate_one(self._text, 'ja', 'zh-CN', self._provider)
+            res = translate_one(self._text, self._src_lang, 'zh-CN', self._provider)
             dt_ms = int(round((time.perf_counter() - t0) * 1000))
             if self._cancel_event.is_set():
                 self.completed.emit({
@@ -994,12 +1043,13 @@ class _TestTranslationThread(QThread):
 class _TranslationTestDialog(QDialog):
     """Foxo 无边框圆角翻译测试弹窗：立即打开并实时展示首字延迟 (TTFT)、Token 速度与译文"""
     ai_latency = Signal(str, int, int)
-    DEFAULT_TEST_TEXT = '魔法攻撃力が15%上昇し、10秒間スキルクールタイムを短縮する。'
+    DEFAULT_TEST_TEXT = _TEST_SAMPLE_BY_LANG['ja']
 
-    def __init__(self, parent=None, provider='ai', text=None, retiring_threads=None):
+    def __init__(self, parent=None, provider='ai', text=None, src_lang=None, retiring_threads=None):
         super().__init__(parent)
         self._provider = provider or 'ai'
-        self._text = text or self.DEFAULT_TEST_TEXT
+        self._src_lang = _normalize_src_lang(src_lang)
+        self._text = text or _TEST_SAMPLE_BY_LANG.get(self._src_lang, self.DEFAULT_TEST_TEXT)
         self._retiring_threads = retiring_threads if retiring_threads is not None else set()
         self._thread = None
         self._drag_pos = None
@@ -1155,7 +1205,9 @@ class _TranslationTestDialog(QDialog):
         p_lay.setContentsMargins(14, 12, 14, 12)
         p_lay.setSpacing(6)
 
-        src_hdr = QLabel(tr('原文 (日语)'))
+        src_lang_label = _SRC_LANG_DISPLAY.get(self._src_lang, '日语')
+        src_hdr = QLabel(f'原文（{src_lang_label}）')
+        self.src_header_label = src_hdr
         src_hdr.setFont(ui_font(9.0, QFont.Bold))
         src_hdr.setStyleSheet('color: #8A827C; background: transparent; border: none;')
         p_lay.addWidget(src_hdr)
@@ -1249,7 +1301,7 @@ class _TranslationTestDialog(QDialog):
         self._elapsed_timer.start()
 
         # parent=None 防止弹窗关闭释放时同步销毁仍在等待网络的后台线程
-        thread = _TestTranslationThread(self._text, self._provider, parent=None)
+        thread = _TestTranslationThread(self._text, self._provider, src_lang=self._src_lang, parent=None)
         self._thread = thread
         self._retiring_threads.add(thread)
 
@@ -2540,7 +2592,7 @@ class SettingsPanel(QFrame):
         dict_btn.setFixedHeight(40)
         dict_btn.clicked.connect(self._open_game_dict)
 
-        t_btn = AnimatedPrimaryButton(tr('测试日译中效果'), variant='primary', radius=10)
+        t_btn = AnimatedPrimaryButton(tr('测试翻译效果'), variant='primary', radius=10)
         t_btn.setFont(ui_font(10.0, QFont.Bold))
         t_btn.setFixedHeight(40)
         t_btn.clicked.connect(self._test_translation)
@@ -4425,7 +4477,7 @@ class SettingsPanel(QFrame):
             ))
             t_row.addWidget(ver_lbl, 0, Qt.AlignTop)
 
-            lang_lbl = QLabel(f'{remote.src_lang} -> {remote.dest_lang}')
+            lang_lbl = QLabel(_format_pack_lang_pair(remote.src_lang, remote.dest_lang))
             lang_lbl.setFont(ui_font(8.0, QFont.Medium))
             lang_lbl.setStyleSheet(tqss(
                 'color: #57534E; background: #FDF8F5; border: 1px solid #EADAD3; '
@@ -5377,9 +5429,31 @@ class SettingsPanel(QFrame):
         )
 
     def _test_translation(self):
+        if self.current_provider == 'ai':
+            ai_cfg = config.get('ai') or {}
+            base_url = str(ai_cfg.get('base_url', '') or '').strip()
+            api_key = str(ai_cfg.get('api_key', '') or '').strip()
+            model = str(ai_cfg.get('model', '') or '').strip()
+            ai_mode = self._resolve_ai_mode()
+            if ai_mode in ('lmstudio', 'ollama') and not model:
+                bname = 'LM Studio' if ai_mode == 'lmstudio' else 'Ollama'
+                _show_message_box(
+                    self, QMessageBox.Warning, tr('提示'),
+                    f'本地 {bname} 尚未检测到可用模型，请先启动服务并点击「重新检测」。',
+                )
+                return
+            if ai_mode == 'cloud' and (not model or (not api_key and not is_local_ai_url(base_url))):
+                _show_message_box(
+                    self, QMessageBox.Warning, tr('提示'),
+                    '请先填写 API Key 与模型名，再测试翻译效果。',
+                )
+                return
+
+        cur_src = _normalize_src_lang(config.get('src_lang', 'ja'))
         dlg = _TranslationTestDialog(
             parent=self,
             provider=self.current_provider,
+            src_lang=cur_src,
             retiring_threads=self._retiring_threads,
         )
         dlg.ai_latency.connect(self.ai_latency)
@@ -5850,9 +5924,9 @@ class SettingsPanel(QFrame):
         """添加 OCR 引擎与截图引擎（Rino 风格双列右对齐下拉选择器）"""
         ocr_combo = NoWheelComboBox()
         ocr_items = (
-            ('auto', tr('自动推荐'), tr('具备显卡加速与日文模型时自动优先 RapidOCR GPU，否则优先 WinRT 原生 OCR'), True),
+            ('auto', tr('自动推荐'), tr('具备显卡加速与本地模型时自动优先 RapidOCR GPU，否则优先 WinRT 原生 OCR'), True),
             ('winrt', tr('Windows 原生'), tr('仅使用系统 WinRT OCR，零显存占用'), _WINRT_OCR_AVAILABLE),
-            ('rapidocr', tr('RapidOCR (日文/GPU)'), tr('使用 RapidOCR 本地推理，开启显卡加速与日文模型时抗描边准确度最高'), True),
+            ('rapidocr', tr('RapidOCR (GPU / 增强)'), tr('使用 RapidOCR 本地推理，开启显卡加速时抗描边准确度最高'), True),
         )
         cur_ocr = config.get('ocr_engine', 'auto')
         sel_ocr = 0
@@ -5875,7 +5949,7 @@ class SettingsPanel(QFrame):
             target_layout,
             tr('OCR 引擎'),
             ocr_combo,
-            desc=tr('自动推荐：优先 DirectML GPU 日文模型，未就绪时自动回退 WinRT'),
+            desc=tr('自动推荐：优先 DirectML GPU 识别，未就绪时自动回退 WinRT'),
         )
 
         cap_combo = NoWheelComboBox()
@@ -8455,6 +8529,7 @@ class SettingsWindow(QWidget):
         self._last_window_rect = None
         self._clip_req_id = 0
         self._clip_thread = None
+        self._retiring_clip_threads = set()
         self._clip_cancel_event = None
         self._clip_toast = None
         self.logo_icon = load_logo_icon(256)
@@ -8597,6 +8672,7 @@ class SettingsWindow(QWidget):
             pass
 
     def initUI(self):
+        ensure_app_tooltip_style()
         self.setWindowTitle(tr('Foxo'))
         self.setWindowFlags(
             Qt.Window | Qt.WindowStaysOnTopHint | Qt.FramelessWindowHint | Qt.WindowMinimizeButtonHint
@@ -9834,6 +9910,10 @@ class SettingsWindow(QWidget):
         if self._clip_cancel_event is not None:
             abort_cancel_event(self._clip_cancel_event)
 
+        prev_clip = self._clip_thread
+        if _is_thread_running(prev_clip):
+            self._retiring_clip_threads.add(prev_clip)
+
         self._clip_req_id += 1
         req_id = self._clip_req_id
         cancel_event = threading.Event()
@@ -9851,9 +9931,20 @@ class SettingsWindow(QWidget):
             text=cleaned,
             tone=tone,
             cancel_event=cancel_event,
-            parent=self,
+            parent=None,
         )
+
+        def _on_clip_finished(w=thread):
+            self._retiring_clip_threads.discard(w)
+            if self._clip_thread is w:
+                self._clip_thread = None
+            try:
+                w.deleteLater()
+            except Exception:
+                pass
+
         thread.finished_result.connect(self._on_clipboard_translate_done)
+        thread.finished.connect(_on_clip_finished)
         self._clip_thread = thread
         thread.start()
 
@@ -9904,11 +9995,17 @@ class SettingsWindow(QWidget):
         if not self._check_manual_target_ready():
             return
 
-        cur_src = str(getattr(self, '_src_lang', config.get('src_lang', 'ja')) or 'ja').strip().lower()
-        config['src_lang'] = cur_src if cur_src in ('ja', 'ko', 'en') else 'ja'
+        cur_src = _normalize_src_lang(getattr(self, '_src_lang', config.get('src_lang', 'ja')))
+        config['src_lang'] = cur_src
         config['dest_lang'] = 'zh-CN'
         config['translation_source'] = self.settings_panel.current_provider
         config['translation_mode'] = getattr(self, '_translation_mode', config.get('translation_mode', 'online'))
+
+        ok_ai, ai_err = _check_online_ai_preflight()
+        if not ok_ai:
+            self.status_label.setText(ai_err)
+            self._show_toast(tr('翻译源未就绪'), ai_err, tone='warning', duration_ms=3400)
+            return
         save_config(config)
 
         if (config.get('translation_mode', 'online') != 'local'
@@ -9933,13 +10030,23 @@ class SettingsWindow(QWidget):
     def toggle_translation(self):
         if getattr(self, '_ocr_compiling', False) and not self.running:
             return
-        cur_src = str(getattr(self, '_src_lang', config.get('src_lang', 'ja')) or 'ja').strip().lower()
-        config['src_lang'] = cur_src if cur_src in ('ja', 'ko', 'en') else 'ja'
+        cur_src = _normalize_src_lang(getattr(self, '_src_lang', config.get('src_lang', 'ja')))
+        config['src_lang'] = cur_src
         config['dest_lang'] = 'zh-CN'
         config['translation_source'] = self.settings_panel.current_provider
         config['translation_mode'] = getattr(self, '_translation_mode', config.get('translation_mode', 'online'))
         save_config(config)
         self._refresh_model_latency_bar()
+
+        if self.running:
+            self.stop_translation()
+            return
+
+        ok_ai, ai_err = _check_online_ai_preflight()
+        if not ok_ai:
+            self.status_label.setText(ai_err)
+            self._show_toast(tr('翻译源未就绪'), ai_err, tone='warning', duration_ms=3400)
+            return
 
         if self.mode == 'window' and not self.target_hwnd:
             self.pick_window()
@@ -9950,10 +10057,7 @@ class SettingsWindow(QWidget):
             if not self.region:
                 return
 
-        if self.running:
-            self.stop_translation()
-        else:
-            self.start_translation()
+        self.start_translation()
 
     def start_translation(self):
         if (config.get('translation_mode', 'online') != 'local'
@@ -10075,8 +10179,9 @@ class SettingsWindow(QWidget):
         self._recheck_pending = False
         provider = self.settings_panel.current_provider
         local_only = (config.get('translation_mode', 'online') == 'local')
+        cur_src = _normalize_src_lang(getattr(self, '_src_lang', config.get('src_lang', 'ja')))
         worker = TranslationWorker(
-            'ja', 'zh-CN', mode=self.mode,
+            cur_src, 'zh-CN', mode=self.mode,
             target_hwnd=self.target_hwnd,
             region=self.region, provider=provider,
             force_refresh=force_refresh,
@@ -10688,13 +10793,18 @@ class SettingsWindow(QWidget):
             self._hotkey_mgr.unregister_all(QApplication.instance())
         if getattr(self, '_clip_cancel_event', None) is not None:
             abort_cancel_event(self._clip_cancel_event)
-        if getattr(self, '_clip_thread', None) is not None:
+        clip_threads = list(getattr(self, '_retiring_clip_threads', set()))
+        if getattr(self, '_clip_thread', None) is not None and self._clip_thread not in clip_threads:
+            clip_threads.append(self._clip_thread)
+        for ct in clip_threads:
             try:
-                if self._clip_thread.isRunning():
-                    self._clip_thread.wait(1500)
+                if _is_thread_running(ct):
+                    ct.wait(1500)
             except Exception:
                 pass
-            self._clip_thread = None
+        if hasattr(self, '_retiring_clip_threads'):
+            self._retiring_clip_threads.clear()
+        self._clip_thread = None
         if getattr(self, '_clip_toast', None) is not None:
             try:
                 self._clip_toast.close()

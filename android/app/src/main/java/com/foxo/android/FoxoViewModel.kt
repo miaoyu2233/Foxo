@@ -25,10 +25,13 @@ import com.foxo.android.pack.PackSyncMode
 import com.foxo.android.pack.PackSyncResult
 import com.foxo.android.pack.RemotePackItem
 import com.foxo.android.pipeline.FoxoServiceBridge
+import com.foxo.android.translation.AiPromptBuilder
 import com.foxo.android.translation.AiTranslator
 import com.foxo.android.translation.CancelToken
+import com.foxo.android.translation.IndexedText
 import com.foxo.android.translation.LanAiDiscovery
 import com.foxo.android.translation.LocalAiDetectResult
+import com.foxo.android.translation.NetworkSecurityGuard
 import com.foxo.android.ui.FoxoStrings
 import com.foxo.android.ui.design.FoxoToastMessage
 import com.foxo.android.ui.design.FoxoToastTone
@@ -61,6 +64,15 @@ data class LocalAiUiState(
     val result: LocalAiDetectResult? = null,
 )
 
+data class TestTranslateUiState(
+    val running: Boolean = false,
+    val ok: Boolean? = null,
+    val sourceText: String = "",
+    val translatedText: String = "",
+    val latencyText: String = "",
+    val errorText: String = "",
+)
+
 class FoxoViewModel(
     appContext: Context,
     internal val container: AppContainer = FoxoApplication.appContainer(appContext),
@@ -76,6 +88,8 @@ class FoxoViewModel(
     private var packSyncJob: Job? = null
     private var refreshPacksJob: Job? = null
     private var localAiDetectJob: Job? = null
+    private var testTranslateJob: Job? = null
+    private var testTranslateCancelToken: CancelToken? = null
     private var packBuildCancelToken: CancelToken? = null
     private var autoCheckScheduled = false
     var deferredPermissionApk: File? = null
@@ -112,6 +126,8 @@ class FoxoViewModel(
         private set
     var localAiUiState by mutableStateOf(LocalAiUiState())
         private set
+    var testTranslateUiState by mutableStateOf(TestTranslateUiState())
+        private set
 
     init {
         refreshGamePacksAsync()
@@ -129,6 +145,9 @@ class FoxoViewModel(
         packSyncJob?.cancel()
         refreshPacksJob?.cancel()
         localAiDetectJob?.cancel()
+        testTranslateCancelToken?.cancel()
+        testTranslateCancelToken = null
+        testTranslateJob?.cancel()
         mainHandler.removeCallbacksAndMessages(null)
         super.onCleared()
     }
@@ -216,6 +235,9 @@ class FoxoViewModel(
     fun switchAiMode(targetMode: String) {
         val switched = settingsState.switchAiMode(targetMode)
         persistAndSyncSettings(switched)
+        testTranslateCancelToken?.cancel()
+        testTranslateJob?.cancel()
+        testTranslateUiState = TestTranslateUiState()
         if (switched.aiMode == "local") {
             triggerDetectLocalAi(silent = true)
         } else {
@@ -227,16 +249,112 @@ class FoxoViewModel(
     fun selectLocalAiBackend(backend: String) {
         val normBackend = normalizeLocalAiBackend(backend)
         val cur = settingsState
+        val backendChanged = cur.aiMode != "local" || normalizeLocalAiBackend(cur.localAiBackend) != normBackend
         val updated = cur.copy(
             aiMode = "local",
             localAiBackend = normBackend,
             ai = cur.ai.copy(
                 baseUrl = buildLocalAiBaseUrl(normBackend, cur.localAiHost),
                 apiKey = "",
+                model = if (backendChanged) "" else cur.ai.model,
             ),
         )
         persistAndSyncSettings(updated)
+        if (backendChanged) {
+            localAiUiState = LocalAiUiState()
+            testTranslateCancelToken?.cancel()
+            testTranslateJob?.cancel()
+            testTranslateUiState = TestTranslateUiState()
+        }
         triggerDetectLocalAi(silent = true)
+    }
+
+    fun triggerAutoDetectLocalAiIfNeeded() {
+        if (settingsState.aiMode == "local" && localAiUiState.result == null && !localAiUiState.detecting) {
+            triggerDetectLocalAi(silent = true)
+        }
+    }
+
+    fun triggerTestTranslate() {
+        val snap = settingsState
+        val model = snap.ai.model.trim()
+        val baseUrl = snap.ai.baseUrl.trim()
+        val isLocal = snap.aiMode == "local" || NetworkSecurityGuard.isLoopbackOrPrivateLanUrl(baseUrl)
+        if (model.isEmpty()) {
+            testTranslateUiState = TestTranslateUiState(
+                running = false,
+                ok = false,
+                errorText = if (isLocal) {
+                    "尚未选择本地模型，请先点击「自动检测局域网」或加载模型"
+                } else {
+                    "请先填写模型名称"
+                },
+            )
+            return
+        }
+        if (snap.ai.apiKey.isBlank() && !isLocal) {
+            testTranslateUiState = TestTranslateUiState(
+                running = false,
+                ok = false,
+                errorText = "请先填写 API Key",
+            )
+            return
+        }
+        val normSrc = FoxoSettings.normalizeSrcLang(snap.srcLang)
+        val sample = when (normSrc) {
+            "ko" -> "검을 휘둘러 눈앞의 적을 쓰러뜨려라!"
+            "en" -> "Swing your blade and defeat the enemy ahead!"
+            else -> "剣を振るい、目の前の敵を倒せ！"
+        }
+        testTranslateCancelToken?.cancel()
+        testTranslateJob?.cancel()
+        val token = CancelToken()
+        testTranslateCancelToken = token
+        testTranslateUiState = TestTranslateUiState(
+            running = true,
+            ok = null,
+            sourceText = sample,
+        )
+        testTranslateJob = viewModelScope.launch {
+            val res = withContext(Dispatchers.IO) {
+                val prompt = AiPromptBuilder.buildStaticSystemPrompt(
+                    srcLang = normSrc,
+                    destLang = snap.destLang,
+                    isBatch = true,
+                )
+                container.aiTranslator.translateChunk(
+                    batch = listOf(IndexedText(0, sample)),
+                    staticSystemPrompt = prompt,
+                    settings = snap,
+                    cancelToken = token,
+                )
+            }
+            if (token.isCancelled()) return@launch
+            val translated = res.translations[0]?.trim().orEmpty()
+            if (translated.isNotEmpty()) {
+                val ttft = res.metrics?.ttftMs
+                val total = res.metrics?.totalMs
+                val latency = when {
+                    ttft != null && total != null -> "首字 ${ttft}ms / 总计 ${total}ms"
+                    total != null -> "总计 ${total}ms"
+                    else -> ""
+                }
+                testTranslateUiState = TestTranslateUiState(
+                    running = false,
+                    ok = true,
+                    sourceText = sample,
+                    translatedText = translated,
+                    latencyText = latency,
+                )
+            } else {
+                testTranslateUiState = TestTranslateUiState(
+                    running = false,
+                    ok = false,
+                    sourceText = sample,
+                    errorText = res.error.ifBlank { "未返回译文，请检查接口地址、模型名称与网络连接" },
+                )
+            }
+        }
     }
 
     fun updateLocalAiHost(host: String, triggerDetect: Boolean = false) {

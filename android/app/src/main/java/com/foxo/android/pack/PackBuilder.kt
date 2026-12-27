@@ -6,6 +6,7 @@ import com.foxo.android.config.FoxoSettings
 import com.foxo.android.config.TranslationMode
 import com.foxo.android.translation.AiPromptBuilder
 import com.foxo.android.translation.CancelToken
+import com.foxo.android.translation.NetworkSecurityGuard
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -1239,13 +1240,14 @@ class PackBuilder(
 
         fun resolveProvider(settings: FoxoSettings): PackBuilderProviderInfo {
             val isZh = !settings.language.lowercase().startsWith("en")
-            return resolveProvider(settings.ai, settings.translationMode, isZh = isZh)
+            return resolveProvider(settings.ai, settings.translationMode, isZh = isZh, aiMode = settings.aiMode)
         }
 
         fun resolveProvider(
             aiConfig: AiConfig,
             translationMode: TranslationMode,
             isZh: Boolean = true,
+            aiMode: String = "cloud",
         ): PackBuilderProviderInfo {
             val baseUrl = aiConfig.baseUrl.trim()
             val apiKey = aiConfig.apiKey.trim()
@@ -1262,6 +1264,21 @@ class PackBuilder(
                         "当前处于本地词库模式。软件内制作专属词库需要开启「在线 AI」模式并配置阿里云百炼（Qwen）或 DeepSeek 接口。"
                     } else {
                         "Local Pack mode is active. In-app AI pack building requires Online AI mode with Alibaba Bailian (Qwen) or DeepSeek."
+                    },
+                )
+            }
+
+            if (aiMode.equals("local", ignoreCase = true) || NetworkSecurityGuard.isLoopbackOrPrivateLanUrl(baseUrl)) {
+                return PackBuilderProviderInfo(
+                    supported = false,
+                    baseUrl = baseUrl,
+                    apiKey = apiKey,
+                    model = configuredModel,
+                    configuredModel = configuredModel,
+                    reason = if (isZh) {
+                        "当前处于本地 / 局域网大模型模式，无法调用官方联网搜索制作词库。请前往「设置 -> 翻译源」切换回「在线 AI」并配置 DeepSeek 或阿里云百炼（Qwen）后再试。"
+                    } else {
+                        "Local / LAN AI mode cannot use official web search to build packs. Switch back to Online AI with DeepSeek or Alibaba Bailian (Qwen) in Settings -> Translation."
                     },
                 )
             }

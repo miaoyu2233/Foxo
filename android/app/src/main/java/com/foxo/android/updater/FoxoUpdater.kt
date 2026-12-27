@@ -335,16 +335,16 @@ class FoxoUpdater(
             val ver = versionName.trim().removePrefix("v").removePrefix("V").ifBlank { BuildConfig.VERSION_NAME }
             return if (zh) {
                 "Foxo v$ver：\n" +
-                    "- 新增在线词库商店（miaoyu2233/Foxo-Packs）、三方智能合并与官方词库 AI 补全自动派生个人副本，词库页统一为「已安装 / 在线词库 / 制作词库」。\n" +
-                    "- 新增软件内 AI 制作与增量更新专属词库功能（支持阿里云百炼与 DeepSeek 官方联网搜索）。\n" +
-                    "- 安全与稳定性加固：API Key 改用 Android Keystore AES-256-GCM 加密、默认禁用非本地明文 HTTP、更新包校验包名与签名指纹并加固旋转与并发释放。\n" +
-                    "- 同步优化横排密集日文工具栏与右对齐菜单 OCR 拆框及对齐算法，全端统一固定「浅暖杏」极简扁平主题。"
+                    "- 新增韩语与英语到简体中文实时识别翻译，随包内置韩文 PP-OCRv5 轻量化 FP16 模型及韩/英通用游戏词典，词库制作同步支持日语 / 韩语 / 英语。\n" +
+                    "- 新增本地 / 局域网大模型直连模式（支持 LM Studio 与 Ollama），免填 IP 自动扫描发现同一 Wi-Fi 下的电脑端服务，并内置单槽分片、超时与思考标签过滤。\n" +
+                    "- 默认 AI 翻译源切换为 DeepSeek Flash，新增官方 API 页面快捷入口、翻译源一键测试翻译与纯简体中文界面锁定。\n" +
+                    "- 性能与稳定性加固：新增 OCR 内存溢出保护、按框裁剪采样降低堆内存峰值、跳过自动模式冗余帧拷贝、单应用分屏尺寸保护及 XNNPACK / 线程自旋优化。"
             } else {
                 "Foxo v$ver:\n" +
-                    "- Added Online Pack Store (miaoyu2233/Foxo-Packs) with 3-way smart merge and automatic personal-fork creation when AI-completing official packs.\n" +
-                    "- Added in-app AI game pack builder and incremental updater (Bailian Qwen and DeepSeek official web search).\n" +
-                    "- Security & stability hardening: Android Keystore AES-256-GCM API key encryption, HTTPS-only policy for remote hosts, APK package/signature verification, and rotation/concurrency fixes.\n" +
-                    "- Synced dense horizontal toolbar and right-aligned menu OCR splitting/alignment fixes, with unified Light Warm Apricot flat UI across PC and Android."
+                    "- Added Korean and English to Simplified Chinese OCR and translation with bundled Korean PP-OCRv5 FP16 model, KO/EN general game dictionaries, and JA/KO/EN pack building.\n" +
+                    "- Added Local / LAN AI mode for LM Studio and Ollama with zero-IP Wi-Fi auto-discovery, single-slot chunking, extended local timeouts, and inline think-tag filtering.\n" +
+                    "- Switched default AI preset to DeepSeek Flash, added official API console shortcut, one-tap translation test in Settings, and locked Simplified Chinese UI.\n" +
+                    "- Hardened reliability and memory: OCR OutOfMemoryError recovery, per-box cropped color sampling, zero-copy auto-mode polling, single-app split-screen resize guard, and XNNPACK/spinning tuning."
             }
         }
 

@@ -43,8 +43,8 @@ from foxo.ui.motion import (
 _PROVIDER_ORDER = ['ai', 'youdao', 'baidu', 'deepl']
 _PROVIDER_DESC = {
     'ai': {
-        'zh': '推荐：支持百炼 Qwen-Flash / DeepSeek-Flash / Ollama，懂游戏术语与上下文',
-        'en': 'Recommended: Qwen-Flash / DeepSeek-Flash / Ollama, context & glossary aware',
+        'zh': '推荐：支持 DeepSeek-Flash / 百炼 Qwen-Flash / 本地 LM Studio / Ollama，懂游戏术语与上下文',
+        'en': 'Recommended: DeepSeek-Flash / Qwen-Flash / Local LM Studio / Ollama, context & glossary aware',
     },
     'baidu': {
         'zh': '国内速度快，免费额度 1万字符/月',

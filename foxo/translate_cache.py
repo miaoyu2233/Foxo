@@ -126,8 +126,8 @@ def _get_conn():
                 game_pack TEXT DEFAULT 'none',
                 original TEXT,
                 translated TEXT,
-                created_at REAL DEFAULT (unixepoch('now')),
-                last_used_at REAL DEFAULT (unixepoch('now')),
+                created_at REAL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER)),
+                last_used_at REAL DEFAULT (CAST(strftime('%s', 'now') AS INTEGER)),
                 tier TEXT DEFAULT '',
                 PRIMARY KEY (text_hash, src_lang, dest_lang, game_pack)
             )

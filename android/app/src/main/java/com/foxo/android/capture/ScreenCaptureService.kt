@@ -536,7 +536,9 @@ class ScreenCaptureService : Service() {
         if (newOrientation != lastConfigOrientation) {
             lastConfigOrientation = newOrientation
         }
-        capturer?.refreshDisplayMetrics()
+        if (!projectionIsSingleApp) {
+            capturer?.refreshDisplayMetrics()
+        }
         pipeline?.onDisplayConfigChanged()
         overlayManager?.updateSettings(currentSettings)
     }

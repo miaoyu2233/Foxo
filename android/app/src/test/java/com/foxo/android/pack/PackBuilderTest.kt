@@ -156,6 +156,19 @@ class PackBuilderTest {
             assertFalse("编程工具" in res.reason)
             assertFalse("Skill" in res.reason)
         }
+
+        // Local / LAN AI mode must return explicit Chinese guidance to switch back to Online AI
+        val localModeRes = PackBuilder.resolveProvider(
+            FoxoSettings(
+                language = "zh",
+                translationMode = TranslationMode.ONLINE,
+                aiMode = "local",
+                ai = AiConfig("http://192.168.1.50:1234/v1", "", "qwen2.5-7b"),
+            ),
+        )
+        assertFalse(localModeRes.supported)
+        assertTrue(localModeRes.reason.contains("本地 / 局域网"))
+        assertTrue(localModeRes.reason.contains("在线 AI"))
     }
 
     @Test

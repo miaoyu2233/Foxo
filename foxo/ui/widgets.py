@@ -77,6 +77,28 @@ _UI_FONT_FAMILY = 'Noto Sans SC'
 _MONO_FONT_FAMILY = 'Consolas'
 
 
+def ensure_app_tooltip_style():
+    """在 QApplication 层安装浅暖杏 QToolTip 样式，避免独立弹窗/托盘/下拉项在深色主题下显示黑色原生提示"""
+    app = QApplication.instance()
+    if app is None:
+        return
+    if app.property('_foxo_tooltip_qss_applied'):
+        return
+    tooltip_qss = (
+        'QToolTip {'
+        ' background-color: #FFFDF9;'
+        ' color: #1D1D1F;'
+        ' border: 1px solid #F0CFAF;'
+        ' border-radius: 6px;'
+        ' padding: 4px 8px;'
+        ' }'
+    )
+    existing = app.styleSheet() or ''
+    if 'QToolTip' not in existing:
+        app.setStyleSheet((existing + '\n' + tooltip_qss).strip() if existing else tooltip_qss)
+    app.setProperty('_foxo_tooltip_qss_applied', True)
+
+
 def init_ui_fonts():
     """加载内置免版权字体（assets/fonts）并解析最佳无版权纠纷字体家族"""
     global _FONTS_INITIALIZED, _UI_FONT_FAMILY, _MONO_FONT_FAMILY
@@ -1062,13 +1084,26 @@ class PulseStatusDot(QWidget):
             self._target_color = new_col
             self._color_anim.stop()
             self._color_anim.start()
-        if self._active:
+        if self._active and self.isVisible():
             if self._pulse.state() != QVariantAnimation.Running:
                 self._pulse.start()
         else:
             self._pulse.stop()
-            self._phase = 0.0
+            if not self._active:
+                self._phase = 0.0
         self.update()
+
+    def hideEvent(self, event):
+        if self._pulse.state() == QVariantAnimation.Running:
+            self._pulse.stop()
+        if self._color_anim.state() == QVariantAnimation.Running:
+            self._color_anim.stop()
+        super().hideEvent(event)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self._active and self._pulse.state() != QVariantAnimation.Running:
+            self._pulse.start()
 
     def paintEvent(self, event):
         p = QPainter(self)

@@ -585,7 +585,15 @@ def _merge_same_row_fragments(boxes_texts, src_lang='ja'):
                 is_cont = bool(_re_row_cont_start.match(cur_t))
                 if not is_cont:
                     space_sep_lang = src_lang in ('ko', 'en')
-                    gloss_btn_gap = max(6.0, max_h * 0.42) if space_sep_lang else max(3.0, max_h * 0.15)
+                    if src_lang == 'en':
+                        gloss_btn_gap = max(10.0, max_h * 0.65)
+                        short_btn_gap = max(10.0, max_h * 0.65)
+                    elif space_sep_lang:
+                        gloss_btn_gap = max(6.0, max_h * 0.42)
+                        short_btn_gap = max(6.0, max_h * 0.42)
+                    else:
+                        gloss_btn_gap = max(3.0, max_h * 0.15)
+                        short_btn_gap = max(3.5, max_h * 0.18)
                     combined_space_hit = (
                         space_sep_lang
                         and lookup_glossary_fast(f'{prev_t} {cur_t}', allow_leading_strip=False, src_lang=src_lang) is not None
@@ -596,8 +604,8 @@ def _merge_same_row_fragments(boxes_texts, src_lang='ja'):
                             and (lookup_glossary_fast(prev_t, allow_leading_strip=False, src_lang=src_lang) is not None
                                  or lookup_glossary_fast(cur_t, allow_leading_strip=False, src_lang=src_lang) is not None)):
                         continue
-                    # 两个相邻短 UI 按钮（2~4 字且非假名/标点续接）即使无词库包也不得跨空隙误合
-                    short_btn_gap = max(6.0, max_h * 0.42) if space_sep_lang else max(3.5, max_h * 0.18)
+                    # 两个相邻短 UI 按钮（2~4 字且非假名/标点续接）即使无词库包也不得跨空隙误合；
+                    # 英文 2~4 字母短词极常见（如 Play Now / Next Turn / Save Data），放宽阈值避免拆碎短语
                     if (not combined_space_hit
                             and gap_x >= short_btn_gap
                             and 2 <= len(prev_t) <= 4 and 2 <= len(cur_t) <= 4):

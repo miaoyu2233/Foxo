@@ -165,6 +165,9 @@ class TranslationPipeline(
                     setFloatingState(FloatingState.IDLE)
                 }
             } catch (_: CancellationException) {
+            } catch (_: OutOfMemoryError) {
+                emitError("内存不足，OCR 识别已中止，请降低性能档位后重试")
+                setFloatingState(FloatingState.IDLE)
             } catch (e: Exception) {
                 val msg = e.message?.take(120).orEmpty().ifBlank { "Translation failed" }
                 emitError(msg)
@@ -276,6 +279,9 @@ class TranslationPipeline(
                     delay(activeIntervalMs)
                 }
             } catch (_: CancellationException) {
+            } catch (_: OutOfMemoryError) {
+                emitError("内存不足，OCR 识别已中止，请降低性能档位后重试")
+                setFloatingState(FloatingState.IDLE)
             } catch (e: Exception) {
                 val msg = e.message?.take(120).orEmpty().ifBlank { "Auto translation stopped" }
                 emitError(msg)
@@ -378,14 +384,19 @@ class TranslationPipeline(
             val unclip = if (isRegion) 1.4f else 1.5f
             val boxThresh = if (isRegion) 0.60f else 0.55f
             val textScoreThresh = if (isRegion) 0.48f else 0.45f
-            val rawBoxes = engine.detectAndRecognize(
-                bitmap = workBitmap,
-                maxWidth = maxW,
-                unclipRatio = unclip,
-                boxThresh = boxThresh,
-                textScoreThresh = textScoreThresh,
-                srcLang = settings.srcLang,
-            )
+            val rawBoxes = try {
+                engine.detectAndRecognize(
+                    bitmap = workBitmap,
+                    maxWidth = maxW,
+                    unclipRatio = unclip,
+                    boxThresh = boxThresh,
+                    textScoreThresh = textScoreThresh,
+                    srcLang = settings.srcLang,
+                )
+            } catch (_: OutOfMemoryError) {
+                emitError("内存不足，OCR 识别已中止，请降低性能档位后重试")
+                return 0
+            }
             if (sessionGeneration.get() != myGen || !kotlin.coroutines.coroutineContext.isActive) return 0
 
             val processedWorkBoxes = postProcessBoxes(rawBoxes, settings)
@@ -399,12 +410,10 @@ class TranslationPipeline(
                 return 0
             }
 
-            // Sample adaptive colors only when enabled and boxes exist to avoid full-screen IntArray allocation on empty frames.
+            // Sample per-box cropped edge regions directly from workBitmap to avoid full-screen IntArray allocation.
             val styles: List<BoxColorStyle> = if (settings.adaptiveOverlayColor) {
-                val workPixels = IntArray(workW * workH)
-                workBitmap.getPixels(workPixels, 0, workW, 0, 0, workW, workH)
                 processedWorkBoxes.map { box ->
-                    ColorSampler.sampleBoxStyle(workPixels, workW, workH, box)
+                    ColorSampler.sampleBoxStyleFromBitmap(workBitmap, box)
                 }
             } else {
                 List(processedWorkBoxes.size) { DEFAULT_DARK_STYLE }
@@ -860,6 +869,12 @@ class TranslationPipeline(
                 ocrEngine = created
                 ocrEngineThreads = tier.maxOrtThreads
                 created
+            } catch (_: OutOfMemoryError) {
+                ocrEngine = null
+                scope.launch(Dispatchers.Main) {
+                    callbacks.onError("内存不足，OCR 模型初始化中止，请降低性能档位后重试")
+                }
+                null
             } catch (e: Exception) {
                 val msg = if (currentSettings.language == "en") {
                     "OCR engine init failed: ${e.message.orEmpty().take(90)}"

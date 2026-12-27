@@ -32,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.foxo.android.BuildConfig
 import com.foxo.android.LocalAiUiState
+import com.foxo.android.TestTranslateUiState
 import com.foxo.android.cache.CacheStats
 import com.foxo.android.cache.TranslateCacheStore
 import com.foxo.android.cache.formatSizeBytes
@@ -123,9 +124,12 @@ fun SettingsScreen(
         )
     },
     onDetectLocalAi: () -> Unit = {},
+    onAutoDetectLocalAiIfNeeded: () -> Unit = {},
     onSelectLocalAiModel: (String) -> Unit = { modelId ->
         onUpdateSettings(settings.copy(ai = settings.ai.copy(model = modelId)))
     },
+    testTranslateState: TestTranslateUiState = TestTranslateUiState(),
+    onTestTranslate: () -> Unit = {},
 ) {
     var activeSubTab by remember { mutableStateOf(SettingsSubTab.TRANSLATION) }
 
@@ -174,7 +178,10 @@ fun SettingsScreen(
                     onSelectLocalAiBackend = onSelectLocalAiBackend,
                     onUpdateLocalAiHost = onUpdateLocalAiHost,
                     onDetectLocalAi = onDetectLocalAi,
+                    onAutoDetectLocalAiIfNeeded = onAutoDetectLocalAiIfNeeded,
                     onSelectLocalAiModel = onSelectLocalAiModel,
+                    testTranslateState = testTranslateState,
+                    onTestTranslate = onTestTranslate,
                     onShowToast = onShowToast,
                 )
                 SettingsSubTab.PERFORMANCE -> PerformanceSettingsTab(
@@ -216,7 +223,10 @@ private fun TranslationSettingsTab(
     onSelectLocalAiBackend: (String) -> Unit,
     onUpdateLocalAiHost: (String, Boolean) -> Unit,
     onDetectLocalAi: () -> Unit,
+    onAutoDetectLocalAiIfNeeded: () -> Unit,
     onSelectLocalAiModel: (String) -> Unit,
+    testTranslateState: TestTranslateUiState,
+    onTestTranslate: () -> Unit,
     onShowToast: (String, FoxoToastTone) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -229,6 +239,11 @@ private fun TranslationSettingsTab(
         resolveAiPresetConsoleUrl(settings.ai.baseUrl)
     }
     val isLocalAiMode = settings.aiMode == "local"
+    LaunchedEffect(isLocalAiMode) {
+        if (isLocalAiMode && localAiState.result == null && !localAiState.detecting) {
+            onAutoDetectLocalAiIfNeeded()
+        }
+    }
     val cloudPresets = remember {
         FOXO_AI_PRESETS.filterNot {
             it.baseUrl.startsWith("http://localhost", ignoreCase = true) ||
@@ -442,6 +457,17 @@ private fun TranslationSettingsTab(
                             fontWeight = FontWeight.Medium,
                             lineHeight = 16.sp,
                         )
+
+                        Spacer(modifier = Modifier.height(10.dp))
+                        FoxoSecondaryButton(
+                            text = if (testTranslateState.running) la.testingTranslate else la.btnTestTranslate,
+                            enabled = !testTranslateState.running && !localAiState.detecting,
+                            accentSoft = true,
+                            minHeight = 36.dp,
+                            onClick = onTestTranslate,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        TestTranslateResultStrip(state = testTranslateState, strings = strings)
                     }
                 }
             }
@@ -526,12 +552,23 @@ private fun TranslationSettingsTab(
                         Spacer(modifier = Modifier.height(10.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
+                            FoxoSecondaryButton(
+                                text = if (testTranslateState.running) {
+                                    strings.localAi.testingTranslate
+                                } else {
+                                    strings.localAi.btnTestTranslate
+                                },
+                                enabled = !testTranslateState.running,
+                                onClick = onTestTranslate,
+                                modifier = Modifier.weight(1f),
+                            )
                             FoxoSecondaryButton(
                                 text = if (fetchingModels) strings.fetchingModels else strings.btnFetchModels,
                                 enabled = !fetchingModels,
                                 accentSoft = true,
+                                modifier = Modifier.weight(1f),
                                 onClick = {
                                     fetchingModels = true
                                     scope.launch {
@@ -551,6 +588,7 @@ private fun TranslationSettingsTab(
                                 },
                             )
                         }
+                        TestTranslateResultStrip(state = testTranslateState, strings = strings)
                     }
                 }
             }
@@ -635,6 +673,53 @@ private fun TranslationSettingsTab(
         },
         onDismiss = { showModelsModal = false },
     )
+}
+
+@Composable
+private fun TestTranslateResultStrip(
+    state: TestTranslateUiState,
+    strings: FoxoStrings,
+) {
+    if (!state.running && state.ok == null) return
+    val bg = when {
+        state.running -> FoxoColors.AccentBg
+        state.ok == true -> FoxoColors.SuccessBg
+        else -> FoxoColors.DangerBg
+    }
+    val fg = when {
+        state.running -> FoxoColors.AccentDark
+        state.ok == true -> FoxoColors.Success
+        else -> FoxoColors.Danger
+    }
+    val text = when {
+        state.running -> strings.localAi.testTranslateRunning
+        state.ok == true -> buildString {
+            append(state.sourceText)
+            append(" -> ")
+            append(state.translatedText)
+            if (state.latencyText.isNotBlank()) {
+                append("\n")
+                append(state.latencyText)
+            }
+        }
+        else -> state.errorText
+    }
+    Spacer(modifier = Modifier.height(10.dp))
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(bg)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+    ) {
+        Text(
+            text = text,
+            color = fg,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            lineHeight = 17.sp,
+        )
+    }
 }
 
 @Composable

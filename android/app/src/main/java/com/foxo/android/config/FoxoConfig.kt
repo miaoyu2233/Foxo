@@ -219,7 +219,12 @@ fun buildLocalAiBaseUrl(backend: String, hostOrUrl: String): String {
     val withScheme = if (raw.startsWith("http://", ignoreCase = true) || raw.startsWith("https://", ignoreCase = true)) {
         raw
     } else {
-        "http://$raw"
+        val bracketed = if (!raw.startsWith("[") && raw.count { it == ':' } >= 2) {
+            "[$raw]"
+        } else {
+            raw
+        }
+        "http://$bracketed"
     }
     val uri = try {
         URI(withScheme)
@@ -371,6 +376,9 @@ data class FoxoSettings(
             }
             val backend = normalizeLocalAiBackend(localAiBackend)
             val host = localAiHost.trim()
+            val inferredPrevBackend = inferLocalBackendFromUrl(ai.baseUrl)
+            val keepLocalModel = NetworkSecurityGuard.isLoopbackOrPrivateLanUrl(ai.baseUrl) &&
+                (inferredPrevBackend == null || inferredPrevBackend == backend)
             copy(
                 aiMode = "local",
                 localAiBackend = backend,
@@ -379,7 +387,7 @@ data class FoxoSettings(
                 ai = ai.copy(
                     baseUrl = buildLocalAiBaseUrl(backend, host.ifEmpty { LOCAL_AI_DEFAULT_HOST }),
                     apiKey = "",
-                    model = if (NetworkSecurityGuard.isLoopbackOrPrivateLanUrl(ai.baseUrl)) ai.model else "",
+                    model = if (keepLocalModel) ai.model else "",
                 ),
             ).clamped()
         } else {

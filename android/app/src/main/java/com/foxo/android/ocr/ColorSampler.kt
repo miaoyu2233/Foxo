@@ -22,14 +22,37 @@ object ColorSampler {
     }
 
     fun sampleBoxStyle(bitmap: Bitmap, box: OcrBox): BoxColorStyle {
+        return sampleBoxStyleFromBitmap(bitmap, box)
+    }
+
+    fun sampleBoxStyleFromBitmap(bitmap: Bitmap, box: OcrBox): BoxColorStyle {
         val w = bitmap.width
         val h = bitmap.height
         if (w <= 0 || h <= 0) {
             return defaultStyle()
         }
-        val pixels = IntArray(w * h)
-        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-        return sampleBoxStyle(pixels, w, h, box)
+        val x1 = box.x1.toInt().coerceIn(0, w - 1)
+        val y1 = box.y1.toInt().coerceIn(0, h - 1)
+        val x2 = box.x2.toInt().coerceIn(x1 + 1, w)
+        val y2 = box.y2.toInt().coerceIn(y1 + 1, h)
+
+        val ring = ((y2 - y1) * 0.18).toInt().coerceIn(2, 6)
+        val ox1 = max(0, x1 - ring)
+        val oy1 = max(0, y1 - ring)
+        val ox2 = min(w, x2 + ring)
+        val oy2 = min(h, y2 + ring)
+        val cropW = (ox2 - ox1).coerceAtLeast(1)
+        val cropH = (oy2 - oy1).coerceAtLeast(1)
+
+        val cropPixels = IntArray(cropW * cropH)
+        bitmap.getPixels(cropPixels, 0, cropW, ox1, oy1, cropW, cropH)
+        val shiftedBox = box.copy(
+            x1 = (x1 - ox1).toFloat(),
+            y1 = (y1 - oy1).toFloat(),
+            x2 = (x2 - ox1).toFloat(),
+            y2 = (y2 - oy1).toFloat(),
+        )
+        return sampleBoxStyle(cropPixels, cropW, cropH, shiftedBox)
     }
 
     fun sampleBoxStyle(pixelsArgb: IntArray, width: Int, height: Int, box: OcrBox): BoxColorStyle {

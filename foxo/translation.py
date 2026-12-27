@@ -1,5 +1,6 @@
 """翻译核心：多翻译源（含 AI 结构化 JSON 批量翻译 + Prompt Cache 固定前缀 + 术语词典注入）"""
 
+import ipaddress
 import os
 import re
 import time
@@ -18,10 +19,24 @@ from foxo.config import config, game_dict, get_general_dict
 
 _LOCAL_NO_PROXY = {'http': None, 'https': None}
 _EMBEDDING_MODEL_TOKENS = ('embed', 'bge-', 'rerank', 'e5-', 'gte-')
+_RE_THINK_BLOCK = re.compile(r'<think>.*?</think>', re.IGNORECASE | re.DOTALL)
+_RE_THINK_OPEN = re.compile(r'<think>.*$', re.IGNORECASE | re.DOTALL)
+
+
+def strip_think_tags(text: str) -> str:
+    """剥离本地推理模型在 content 中输出的 <think>...</think> 思考段（含截断未闭合尾部）"""
+    if not text:
+        return ''
+    s = str(text)
+    if '<think' not in s.lower():
+        return s.strip()
+    s = _RE_THINK_BLOCK.sub('', s)
+    s = _RE_THINK_OPEN.sub('', s)
+    return s.strip()
 
 
 def is_local_ai_url(url: str) -> bool:
-    """判断接口地址是否为本机回环地址（localhost / 127.0.0.1 / ::1）"""
+    """判断接口地址是否为本机回环或私网局域网地址（localhost / ::1 / 127.0.0.0/8 / RFC1918 / 169.254.0.0/16）"""
     raw = str(url or '').strip()
     if not raw:
         return False
@@ -31,7 +46,34 @@ def is_local_ai_url(url: str) -> bool:
         host = (urlparse(raw).hostname or '').strip().lower()
     except Exception:
         return False
-    return host in ('localhost', '127.0.0.1', '::1')
+    if not host:
+        return False
+    if host == 'localhost':
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address):
+        if ip.is_loopback:
+            return True
+        if ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        else:
+            return False
+    # 严格仅允许 IPv4 回环、RFC1918 私网及链路本地段，拒绝公网与 0.0.0.0
+    o1, o2 = ip.packed[0], ip.packed[1]
+    if o1 == 127:
+        return True
+    if o1 == 10:
+        return True
+    if o1 == 172 and 16 <= o2 <= 31:
+        return True
+    if o1 == 192 and o2 == 168:
+        return True
+    if o1 == 169 and o2 == 254:
+        return True
+    return False
 
 
 def _is_embedding_model_id(mid: str) -> bool:
@@ -544,10 +586,12 @@ def _extract_http_error(resp):
 
 
 def _extract_json_object(content):
-    """从大模型输出中健壮提取 JSON 对象（兼容 ```json 包裹或少量前后缀）"""
+    """从大模型输出中健壮提取 JSON 对象（兼容 <think> 思考段、```json 包裹或少量前后缀）"""
     if not content:
         return None
-    text = content.strip()
+    text = strip_think_tags(content)
+    if not text:
+        return None
     # 去除 markdown 代码块
     fence_match = re.search(r'```(?:json)?\s*(\{.*?\})\s*```', text, re.DOTALL)
     if fence_match:
@@ -854,9 +898,9 @@ def detect_local_ai_service(backend: str, custom_base_url: str = '', timeout: fl
             installed = []
 
             code_ps, ps_data = _local_probe_get_json(f'{origin}/api/ps', probe_timeout)
-            if code_ps is not None:
-                reachable = True
-                if isinstance(ps_data, dict) and isinstance(ps_data.get('models'), list):
+            if code_ps is not None and 200 <= code_ps < 300 and isinstance(ps_data, dict):
+                if isinstance(ps_data.get('models'), list):
+                    reachable = True
                     for item in ps_data['models']:
                         if isinstance(item, dict):
                             mid = str(item.get('name') or item.get('model') or '').strip()
@@ -864,9 +908,9 @@ def detect_local_ai_service(backend: str, custom_base_url: str = '', timeout: fl
                                 loaded.append(mid)
 
             code_tags, tags_data = _local_probe_get_json(f'{origin}/api/tags', probe_timeout)
-            if code_tags is not None:
-                reachable = True
-                if isinstance(tags_data, dict) and isinstance(tags_data.get('models'), list):
+            if code_tags is not None and 200 <= code_tags < 300 and isinstance(tags_data, dict):
+                if isinstance(tags_data.get('models'), list):
+                    reachable = True
                     for item in tags_data['models']:
                         if isinstance(item, dict):
                             mid = str(item.get('name') or item.get('model') or '').strip()
@@ -875,16 +919,17 @@ def detect_local_ai_service(backend: str, custom_base_url: str = '', timeout: fl
 
             if not installed:
                 code_v1, v1_data = _local_probe_get_json(f'{origin}/v1/models', probe_timeout)
-                if code_v1 is not None:
-                    reachable = True
-                    raw_list = []
-                    if isinstance(v1_data, dict):
-                        raw_list = v1_data.get('data') or v1_data.get('models') or []
-                    for item in raw_list:
-                        if isinstance(item, dict):
-                            mid = str(item.get('id') or item.get('name') or '').strip()
-                            if mid and mid not in installed:
-                                installed.append(mid)
+                if code_v1 is not None and 200 <= code_v1 < 300 and isinstance(v1_data, dict):
+                    raw_list = v1_data.get('data') if isinstance(v1_data.get('data'), list) else (
+                        v1_data.get('models') if isinstance(v1_data.get('models'), list) else None
+                    )
+                    if raw_list is not None:
+                        reachable = True
+                        for item in raw_list:
+                            if isinstance(item, dict):
+                                mid = str(item.get('id') or item.get('name') or '').strip()
+                                if mid and mid not in installed:
+                                    installed.append(mid)
 
             if reachable:
                 ordered, recommended = _order_detected_models(installed, loaded)
@@ -931,14 +976,14 @@ def detect_local_ai_service(backend: str, custom_base_url: str = '', timeout: fl
         got_v0 = False
 
         code_v0, v0_data = _local_probe_get_json(f'{origin}/api/v0/models', probe_timeout)
-        if code_v0 is not None:
-            reachable = True
+        if code_v0 is not None and 200 <= code_v0 < 300:
             items = None
             if isinstance(v0_data, dict) and isinstance(v0_data.get('data'), list):
                 items = v0_data['data']
             elif isinstance(v0_data, list):
                 items = v0_data
             if items is not None:
+                reachable = True
                 got_v0 = True
                 for item in items:
                     if not isinstance(item, dict):
@@ -956,11 +1001,9 @@ def detect_local_ai_service(backend: str, custom_base_url: str = '', timeout: fl
                         loaded.append(mid)
 
         code_v1, v1_data = _local_probe_get_json(f'{origin}/v1/models', probe_timeout)
-        if code_v1 is not None:
+        if code_v1 is not None and 200 <= code_v1 < 300 and isinstance(v1_data, dict) and isinstance(v1_data.get('data'), list):
             reachable = True
-            raw_v1 = []
-            if isinstance(v1_data, dict) and isinstance(v1_data.get('data'), list):
-                raw_v1 = v1_data['data']
+            raw_v1 = v1_data['data']
             for item in raw_v1:
                 if not isinstance(item, dict):
                     continue
@@ -1121,11 +1164,12 @@ def translate_ai(text, src='ja', dest='zh-CN', api_key='', base_url='', model=''
         post_kwargs['proxies'] = dict(_LOCAL_NO_PROXY)
 
     try:
+        post_kwargs['timeout'] = (10, 60) if is_local else 15
         resp = _session.post(endpoint, **post_kwargs)
         result = resp.json()
         if 'choices' in result and result['choices']:
             msg = result['choices'][0].get('message') or {}
-            content = (msg.get('content') or '').strip()
+            content = strip_think_tags(msg.get('content') or '')
             if content:
                 return content
         elif 'error' in result:
@@ -1203,6 +1247,10 @@ _HIGH_TTFT_PROXY_HOSTS = ('open-design.ai', 'openrouter.ai')
 def resolve_ai_chunk_strategy(base_url, model, turbo_mode=True, batch_limit=12,
                               turbo_chunk_size=6, max_concurrency=8, last_ttft_ms=None):
     """结合接口网关首字延迟特征与历史实测 TTFT，自适应决定并发分片策略"""
+    if is_local_ai_url(base_url):
+        # 本地/局域网单卡推理并发请求会造成严重 KV 竞争与排队超时，合并为单路 SSE 流式批处理最快出字
+        eff_chunk_size = max(18, min(24, max(int(batch_limit), int(turbo_chunk_size), 18)))
+        return True, eff_chunk_size, 120, 1
     url_l = str(base_url or '').lower()
     is_high_ttft = any(h in url_l for h in _HIGH_TTFT_PROXY_HOSTS) or (
         last_ttft_ms is not None and int(last_ttft_ms) >= 1200
@@ -1218,7 +1266,10 @@ def resolve_ai_chunk_strategy(base_url, model, turbo_mode=True, batch_limit=12,
 
 
 class _IncrementalJsonPairExtractor:
-    """增量提取顶层 JSON 对象中的字符串键值对（用于 SSE 流式逐条上屏）"""
+    """增量提取顶层 JSON 对象中的字符串键值对（用于 SSE 流式逐条上屏，自动忽略 <think>...</think> 思考段）"""
+
+    _OPEN_TAG = '<think>'
+    _CLOSE_TAG = '</think>'
 
     def __init__(self):
         self._started = False
@@ -1231,9 +1282,58 @@ class _IncrementalJsonPairExtractor:
         self._skip_depth = 0
         self._skip_in_str = False
         self._skip_escape = False
+        self._in_think = False
+        self._think_buf = ''
+
+    def _filter_think_stream(self, text: str) -> str:
+        """流式过滤 <think>...</think> 标签内容（支持标签跨 SSE 分片截断）"""
+        if not text:
+            return ''
+        buf = self._think_buf + text
+        self._think_buf = ''
+        out = []
+        while buf:
+            low = buf.lower()
+            if self._in_think:
+                end_idx = low.find(self._CLOSE_TAG)
+                if end_idx != -1:
+                    buf = buf[end_idx + len(self._CLOSE_TAG):]
+                    self._in_think = False
+                else:
+                    # 仅保留末尾可能构成闭合标签前缀的至多 7 个字符
+                    keep = len(self._CLOSE_TAG) - 1
+                    self._think_buf = buf[-keep:] if len(buf) > keep else buf
+                    break
+            else:
+                start_idx = low.find(self._OPEN_TAG)
+                if start_idx != -1:
+                    if start_idx > 0:
+                        out.append(buf[:start_idx])
+                    buf = buf[start_idx + len(self._OPEN_TAG):]
+                    self._in_think = True
+                else:
+                    # 检查末尾是否恰好以 '<think>' 的真前缀结尾（且不在已开始的字符串内）
+                    hold = 0
+                    if not self._in_str:
+                        max_check = min(len(buf), len(self._OPEN_TAG) - 1)
+                        for k in range(max_check, 0, -1):
+                            if self._OPEN_TAG.startswith(low[-k:]):
+                                hold = k
+                                break
+                    if hold:
+                        if len(buf) > hold:
+                            out.append(buf[:-hold])
+                        self._think_buf = buf[-hold:]
+                    else:
+                        out.append(buf)
+                    break
+        return ''.join(out)
 
     def feed(self, text):
         if not text or self._state == 'done':
+            return []
+        text = self._filter_think_stream(text)
+        if not text:
             return []
         pairs = []
         for ch in text:
@@ -1561,7 +1661,11 @@ def translate_ai_chunk(batch, sys_prompt, src='ja', dest='zh-CN', api_key='', ba
         return False, err_label
 
     def _chunk_post(req_payload, stream=True):
-        kwargs = {'json': req_payload, 'headers': headers, 'timeout': (10, 25)}
+        kwargs = {
+            'json': req_payload,
+            'headers': headers,
+            'timeout': (10, 60) if is_local else (10, 25),
+        }
         if stream:
             kwargs['stream'] = True
         if is_local:
@@ -1596,7 +1700,7 @@ def translate_ai_chunk(batch, sys_prompt, src='ja', dest='zh-CN', api_key='', ba
                 _register_active_response(cancel_event, resp)
                 if cancel_event is not None and cancel_event.is_set():
                     return {}, ''
-            if resp.status_code == 400 and (
+            if resp.status_code in (400, 422) and (
                 'stream_options' in payload
                 or 'response_format' in payload
                 or any(k in payload for k in _speed_opt_keys)
@@ -1609,7 +1713,7 @@ def translate_ai_chunk(batch, sys_prompt, src='ja', dest='zh-CN', api_key='', ba
                 )
                 drop_resp_fmt = (
                     'response_format' in payload
-                    and any(tok in err_low for tok in ('response_format', 'json_object', 'json_schema'))
+                    and any(tok in err_low for tok in ('response_format', 'json_object', 'json_schema', 'extra', 'unsupported'))
                 )
                 drop_speed_opts = (
                     [k for k in _speed_opt_keys if k in payload]
@@ -1634,7 +1738,7 @@ def translate_ai_chunk(batch, sys_prompt, src='ja', dest='zh-CN', api_key='', ba
                     _register_active_response(cancel_event, resp)
                     if cancel_event is not None and cancel_event.is_set():
                         return {}, ''
-            if resp.status_code == 400 and payload.get('stream'):
+            if resp.status_code in (400, 422) and payload.get('stream'):
                 err_msg_400 = _extract_http_error(resp)
                 if 'stream' in err_msg_400.lower():
                     _close_active_resp()
@@ -1675,8 +1779,17 @@ def translate_ai_chunk(batch, sys_prompt, src='ja', dest='zh-CN', api_key='', ba
                     print(f'[translate_ai_chunk] {api_err}')
                     return {}, api_err
                 if content:
+                    clean_content = strip_think_tags(content)
+                    if not clean_content:
+                        should_retry, empty_err = _try_empty_retry(
+                            True,
+                            stream_stats.get('finish_reason'),
+                        )
+                        if should_retry:
+                            continue
+                        return {}, empty_err
                     out = dict(streamed_out)
-                    parsed = _parse_batch_response(content, len(batch))
+                    parsed = _parse_batch_response(clean_content, len(batch))
                     for j, (orig_idx, _) in enumerate(batch):
                         if j < len(parsed) and parsed[j] and orig_idx not in out:
                             out[orig_idx] = parsed[j]
@@ -1716,10 +1829,11 @@ def translate_ai_chunk(batch, sys_prompt, src='ja', dest='zh-CN', api_key='', ba
             if 'choices' in data and data['choices']:
                 choice0 = data['choices'][0]
                 msg0 = (choice0.get('message') if isinstance(choice0, dict) else None) or {}
-                content = (msg0.get('content') or '').strip()
+                raw_content = (msg0.get('content') or '').strip()
+                content = strip_think_tags(raw_content)
                 if not content:
                     should_retry, empty_err = _try_empty_retry(
-                        bool(msg0.get('reasoning_content')),
+                        bool(msg0.get('reasoning_content')) or ('<think' in raw_content.lower()),
                         choice0.get('finish_reason') if isinstance(choice0, dict) else None,
                     )
                     if should_retry:
@@ -1812,6 +1926,9 @@ def translate_ai_batch(texts, src='ja', dest='zh-CN', api_key='', base_url='', m
 
 def _parse_batch_response(content, expected_count):
     """解析 AI 批量翻译返回：优先 JSON 字典精确按键映射，回退到行号解析"""
+    content = strip_think_tags(content)
+    if not content:
+        return [''] * expected_count
     obj = _extract_json_object(content)
     if obj is not None:
         out = []

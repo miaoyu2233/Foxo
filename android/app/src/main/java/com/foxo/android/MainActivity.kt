@@ -253,7 +253,10 @@ class MainActivity : ComponentActivity() {
                                         onSelectLocalAiBackend = { backend -> vm.selectLocalAiBackend(backend) },
                                         onUpdateLocalAiHost = { host, detect -> vm.updateLocalAiHost(host, detect) },
                                         onDetectLocalAi = { vm.triggerDetectLocalAi(silent = false) },
+                                        onAutoDetectLocalAiIfNeeded = { vm.triggerAutoDetectLocalAiIfNeeded() },
                                         onSelectLocalAiModel = { modelId -> vm.selectLocalAiModel(modelId) },
+                                        testTranslateState = vm.testTranslateUiState,
+                                        onTestTranslate = { vm.triggerTestTranslate() },
                                     )
                                     MainTab.PACKS -> PacksScreen(
                                         packs = vm.packsState,

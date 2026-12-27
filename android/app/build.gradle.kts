@@ -11,16 +11,16 @@ val repoRoot: File = rootProject.projectDir.parentFile
 
 fun readFoxoVersion(): String {
     val initFile = repoRoot.resolve("foxo/__init__.py")
-    if (!initFile.isFile) return "0.6.0"
+    if (!initFile.isFile) return "0.8.0"
     val content = initFile.readText(Charsets.UTF_8)
     val match = Regex("""__version__\s*=\s*['"]([^'"]+)['"]""").find(content)
-    return match?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() } ?: "0.6.0"
+    return match?.groupValues?.getOrNull(1)?.trim()?.takeIf { it.isNotEmpty() } ?: "0.8.0"
 }
 
 fun computeVersionCode(version: String): Int {
     val parts = version.substringBefore('-').split('.')
     val major = parts.getOrNull(0)?.toIntOrNull() ?: 0
-    val minor = parts.getOrNull(1)?.toIntOrNull() ?: 6
+    val minor = parts.getOrNull(1)?.toIntOrNull() ?: 8
     val patch = parts.getOrNull(2)?.toIntOrNull() ?: 0
     return major * 10000 + minor * 100 + patch
 }

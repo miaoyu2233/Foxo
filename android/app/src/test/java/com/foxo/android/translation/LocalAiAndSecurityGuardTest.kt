@@ -411,4 +411,154 @@ class LocalAiAndSecurityGuardTest {
         assertFalse(notFound.running)
         assertTrue(notFound.error.contains("未在局域网内检测到 LM Studio"))
     }
+
+    @Test
+    fun resolveAiChunkStrategyForcesSingleSlotOnLoopbackAndPrivateLan() {
+        val localLoopback = AiPromptBuilder.resolveAiChunkStrategy(
+            baseUrl = "http://127.0.0.1:1234/v1",
+            turboMode = true,
+            turboChunkSize = 6,
+            maxConcurrency = 8,
+        )
+        assertEquals(1, localLoopback.maxConcurrency)
+        assertEquals(18, localLoopback.chunkSize)
+        assertEquals(120, localLoopback.longTextLen)
+
+        val privateLan = AiPromptBuilder.resolveAiChunkStrategy(
+            baseUrl = "http://192.168.1.50:11434/v1",
+            turboMode = false,
+            turboChunkSize = 4,
+            maxConcurrency = 12,
+        )
+        assertEquals(1, privateLan.maxConcurrency)
+        assertEquals(18, privateLan.chunkSize)
+        assertEquals(120, privateLan.longTextLen)
+
+        val cloud = AiPromptBuilder.resolveAiChunkStrategy(
+            baseUrl = "https://api.deepseek.com/v1",
+            turboMode = true,
+            turboChunkSize = 6,
+            maxConcurrency = 8,
+        )
+        assertEquals(8, cloud.maxConcurrency)
+        assertEquals(6, cloud.chunkSize)
+    }
+
+    @Test
+    fun thinkTagStrippingHandlesSplitStreamingChunksAndUnclosedTags() {
+        val extractor = IncrementalJsonPairExtractor()
+        val rawStream = "<think>Let's draft {\"0\":\"WRONG\"} first.</think>\n{\"0\":\"正确译文\",\"1\":\"第二条\"}"
+        val emitted = ArrayList<Pair<String, String>>()
+        // Feed 2 characters at a time to stress tag boundary splitting
+        var i = 0
+        while (i < rawStream.length) {
+            val piece = rawStream.substring(i, minOf(i + 2, rawStream.length))
+            emitted.addAll(extractor.feed(piece))
+            i += 2
+        }
+        emitted.addAll(extractor.finish())
+        assertEquals(listOf("0" to "正确译文", "1" to "第二条"), emitted)
+
+        // Unclosed <think> should never emit JSON inside reasoning
+        val unclosedExtractor = IncrementalJsonPairExtractor()
+        assertTrue(unclosedExtractor.feed("<think>{\"0\":\"bad\"}").isEmpty())
+        assertTrue(unclosedExtractor.finish().isEmpty())
+
+        // extractJsonObject strips both closed and trailing unclosed <think> blocks
+        val parsed = AiPromptBuilder.extractJsonObject(
+            "<THINK>ignore {\"0\":\"nope\"}</THINK>{\"0\":\"ok\"}<think>truncated",
+        )
+        assertEquals("ok", parsed?.optString("0"))
+    }
+
+    @Test
+    fun translateChunkRetriesOnHttp422AndStripsInlineThinkTags() {
+        val callCount = java.util.concurrent.atomic.AtomicInteger(0)
+        val server = object : AutoCloseable {
+            val serverSocket = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+            val port: Int get() = serverSocket.localPort
+            private val executor = Executors.newSingleThreadExecutor()
+
+            @Volatile
+            private var running = true
+
+            init {
+                executor.submit {
+                    while (running) {
+                        val sock = try {
+                            serverSocket.accept()
+                        } catch (_: Exception) {
+                            break
+                        }
+                        try {
+                            sock.soTimeout = 2000
+                            val reader = BufferedReader(InputStreamReader(sock.getInputStream(), Charsets.UTF_8))
+                            reader.readLine() ?: continue
+                            while (true) {
+                                val h = reader.readLine() ?: break
+                                if (h.isEmpty()) break
+                            }
+                            val nCall = callCount.incrementAndGet()
+                            val (code, status, body) = if (nCall == 1) {
+                                Triple(422, "Unprocessable Entity", """{"error":{"message":"validation error"}}""")
+                            } else {
+                                Triple(
+                                    200,
+                                    "OK",
+                                    """{"choices":[{"message":{"content":"<think>{\"0\":\"wrong\"}</think>{\"0\":\"设置\"}"}}]}""",
+                                )
+                            }
+                            val bodyBytes = body.toByteArray(Charsets.UTF_8)
+                            val resp = "HTTP/1.1 $code $status\r\n" +
+                                "Content-Type: application/json; charset=utf-8\r\n" +
+                                "Content-Length: ${bodyBytes.size}\r\n" +
+                                "Connection: close\r\n\r\n"
+                            sock.getOutputStream().write(resp.toByteArray(Charsets.UTF_8))
+                            sock.getOutputStream().write(bodyBytes)
+                            sock.getOutputStream().flush()
+                        } catch (_: Exception) {
+                        } finally {
+                            runCatching { sock.close() }
+                        }
+                    }
+                }
+            }
+
+            override fun close() {
+                running = false
+                runCatching { serverSocket.close() }
+                executor.shutdownNow()
+            }
+        }
+
+        server.use { srv ->
+            val translator = AiTranslator()
+            val settings = FoxoSettings(
+                ai = AiConfig(
+                    baseUrl = "http://127.0.0.1:${srv.port}/v1",
+                    apiKey = "",
+                    model = "qwen3-local",
+                ),
+                aiMode = "local",
+            )
+            val res = translator.translateChunk(
+                batch = listOf(IndexedText(0, "設定")),
+                staticSystemPrompt = AiPromptBuilder.buildStaticSystemPrompt("ja", "zh-CN", isBatch = true),
+                settings = settings,
+                includeUsage = true,
+            )
+            assertEquals(2, callCount.get())
+            assertEquals("设置", res.translations[0])
+            assertEquals("", res.error)
+        }
+    }
+
+    @Test
+    fun formatHostTargetBracketsBareIpv6Literals() {
+        assertEquals("[::1]", LanAiDiscovery.formatHostTarget("::1", null))
+        assertEquals("[::1]:1234", LanAiDiscovery.formatHostTarget("::1", 1234))
+        assertEquals("[::1]:11434", LanAiDiscovery.formatHostTarget("[::1]", 11434))
+        assertEquals("[::1]:8080", LanAiDiscovery.formatHostTarget("[::1]:8080", 1234))
+        assertEquals("192.168.1.10:1234", LanAiDiscovery.formatHostTarget("192.168.1.10", 1234))
+    }
 }

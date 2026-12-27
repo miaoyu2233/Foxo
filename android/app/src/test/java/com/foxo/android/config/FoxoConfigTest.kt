@@ -179,10 +179,21 @@ class FoxoConfigTest {
         assertEquals("lmstudio", legacy.localAiBackend)
         assertEquals("192.168.1.8", legacy.localAiHost)
 
-        // URL builder checks
+        // URL builder checks (including bare IPv6 bracketing)
         assertEquals("http://192.168.1.5:11434/v1", buildLocalAiBaseUrl("ollama", "192.168.1.5"))
         assertEquals("http://192.168.1.5:1234/v1", buildLocalAiBaseUrl("lmstudio", "192.168.1.5"))
         assertEquals("http://127.0.0.1:8080/v1", buildLocalAiBaseUrl("ollama", "127.0.0.1:8080"))
+        assertEquals("http://[::1]:1234/v1", buildLocalAiBaseUrl("lmstudio", "::1"))
         assertEquals("https://lan.example.com/v1", buildLocalAiBaseUrl("ollama", "https://lan.example.com"))
+
+        // Switching from cloud to local clears stale cloud model; switching with mismatched local backend clears model too
+        assertEquals("", local.ai.model)
+        val mismatched = FoxoSettings(
+            aiMode = "cloud",
+            localAiBackend = LOCAL_AI_BACKEND_LMSTUDIO,
+            localAiHost = "127.0.0.1",
+            ai = AiConfig(baseUrl = "http://127.0.0.1:11434/v1", model = "ollama-stale-model"),
+        ).switchAiMode("local")
+        assertEquals("", mismatched.ai.model)
     }
 }

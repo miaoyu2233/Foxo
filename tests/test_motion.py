@@ -829,6 +829,31 @@ class TestRinoLayoutRefactor(unittest.TestCase):
         lw.close()
         app.processEvents()
 
+    def test_pulse_status_dot_pauses_on_hide_and_resumes_on_show(self):
+        from PySide6.QtCore import Qt, QVariantAnimation
+        from PySide6.QtWidgets import QApplication
+        from foxo.ui.widgets import PulseStatusDot
+
+        app = QApplication.instance() or QApplication([])
+        dot = PulseStatusDot()
+        dot.setAttribute(Qt.WA_DontShowOnScreen, True)
+        dot.show()
+        app.processEvents()
+        dot.set_state(True, '#34C759')
+        self.assertEqual(dot._pulse.state(), QVariantAnimation.Running)
+
+        dot.hide()
+        app.processEvents()
+        self.assertNotEqual(dot._pulse.state(), QVariantAnimation.Running)
+
+        dot.show()
+        app.processEvents()
+        self.assertEqual(dot._pulse.state(), QVariantAnimation.Running)
+
+        dot.set_state(False)
+        dot.close()
+        app.processEvents()
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -372,14 +372,23 @@ object OcrPostProcessor {
         val curT = curItem.text.trim()
         if (prevT.length < 2 || curT.isEmpty()) return false
         val lastCh = prevT.last()
-        if (!(RE_CJK_OR_KO.matches(lastCh.toString()) || lastCh in "）)]】」』")) return false
-        if (!RE_CJK_OR_KO.containsMatchIn(prevT)) return false
+        val isCjkOrKo = (RE_CJK_OR_KO.matches(lastCh.toString()) || lastCh in "）)]】」』") &&
+            RE_CJK_OR_KO.containsMatchIn(prevT)
+        val isEnLabel = !isCjkOrKo && (lastCh.isLetter() || lastCh in ")]") &&
+            RE_ENGLISH.containsMatchIn(prevT)
+        if (!isCjkOrKo && !isEnLabel) return false
         if (RE_KEYCAP_NAME.matches(curT)) return true
         val curW = max(1f, curItem.width)
         val curH = max(1f, curItem.height)
         val prevH = max(1f, prevRow.height)
         val minH = min(curH, prevH)
         if (curT.length == 1 && curT[0] in 'A'..'Z') {
+            if (isEnLabel) {
+                if (curT == "A" || curT == "I") {
+                    return gapX >= max(5f, minH * 0.30f) && (curW >= minH * 0.90f || curH >= prevH * 1.15f)
+                }
+                return gapX >= max(4f, minH * 0.22f) || curW >= minH * 0.90f || curH >= prevH * 1.15f
+            }
             return gapX >= max(3f, minH * 0.15f) || curW >= minH * 0.85f || curH >= prevH * 1.15f
         }
         if (curT.length == 1 && curT[0].isDigit()) {

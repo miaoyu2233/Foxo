@@ -138,11 +138,11 @@ def benchmark_ocr(n_runs=5, warmup=True):
     print(f"  加速倍数: {speedup:.1f}x")
 
     if avg <= target:
-        print(f"\n  ✓ 达标! 平均耗时 {avg:.2f}s ≤ {target}s 目标")
+        print(f"\n  [PASS] 达标! 平均耗时 {avg:.2f}s <= {target}s 目标")
         if best <= 2.0:
-            print(f"  ✓ 优秀! 最佳情况 {best:.2f}s ≤ 2s")
+            print(f"  [PASS] 优秀! 最佳情况 {best:.2f}s <= 2s")
     else:
-        print(f"\n  ✗ 未达标，需要进一步优化")
+        print(f"\n  [FAIL] 未达标，需要进一步优化")
         print(f"  差距: {avg - target:.2f}s")
     print("=" * 60)
 

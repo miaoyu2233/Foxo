@@ -5,11 +5,11 @@ import com.foxo.android.config.defaultPortForLocalBackend
 import com.foxo.android.config.normalizeLocalAiBackend
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -19,6 +19,8 @@ import java.net.NetworkInterface
 import java.net.Proxy
 import java.net.Socket
 import java.net.URI
+import java.util.Collections
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 
 object LanAiDiscovery {
@@ -115,14 +117,23 @@ object LanAiDiscovery {
         return candidates.toList()
     }
 
-    private fun isAllowedPreferredEntry(entry: String): Boolean {
-        val withScheme = if (entry.startsWith("http://", ignoreCase = true) ||
-            entry.startsWith("https://", ignoreCase = true)
+    private fun normalizeBareHostForUri(entry: String): String {
+        val raw = entry.trim()
+        if (raw.startsWith("http://", ignoreCase = true) ||
+            raw.startsWith("https://", ignoreCase = true)
         ) {
-            entry
-        } else {
-            "http://$entry"
+            return raw
         }
+        val bracketed = if (!raw.startsWith("[") && raw.count { it == ':' } >= 2) {
+            "[$raw]"
+        } else {
+            raw
+        }
+        return "http://$bracketed"
+    }
+
+    private fun isAllowedPreferredEntry(entry: String): Boolean {
+        val withScheme = normalizeBareHostForUri(entry)
         val uri = try {
             URI(withScheme)
         } catch (_: Exception) {
@@ -141,21 +152,20 @@ object LanAiDiscovery {
     private fun parseHostAndPort(entry: String, defaultPort: Int): Pair<String, Int>? {
         val raw = entry.trim()
         if (raw.isEmpty()) return null
-        val withScheme = if (raw.startsWith("http://", ignoreCase = true) ||
-            raw.startsWith("https://", ignoreCase = true)
-        ) {
-            raw
-        } else {
-            "http://$raw"
-        }
+        val withScheme = normalizeBareHostForUri(raw)
         val uri = try {
             URI(withScheme)
         } catch (_: Exception) {
             return null
         }
         val scheme = uri.scheme?.lowercase().orEmpty()
-        val host = uri.host?.trim().orEmpty()
-        if (host.isEmpty()) return null
+        val rawHost = uri.host?.trim().orEmpty()
+        if (rawHost.isEmpty()) return null
+        val host = if (rawHost.startsWith("[") && rawHost.endsWith("]")) {
+            rawHost.substring(1, rawHost.length - 1)
+        } else {
+            rawHost
+        }
         val port = when {
             uri.port > 0 -> uri.port
             scheme == "https" -> 443
@@ -164,26 +174,44 @@ object LanAiDiscovery {
         return host to port
     }
 
-    private fun tcpPortOpen(host: String, port: Int, timeoutMs: Int): Boolean {
+    private fun tcpPortOpen(
+        host: String,
+        port: Int,
+        timeoutMs: Int,
+        activeSockets: MutableSet<Socket>? = null,
+    ): Boolean {
+        val sock = Socket(Proxy.NO_PROXY)
+        activeSockets?.add(sock)
         return try {
-            Socket(Proxy.NO_PROXY).use { sock ->
-                sock.connect(InetSocketAddress(host, port), timeoutMs)
+            sock.use { s ->
+                s.connect(InetSocketAddress(host, port), timeoutMs)
                 true
             }
         } catch (_: Exception) {
             false
+        } finally {
+            activeSockets?.remove(sock)
         }
     }
 
-    private fun formatHostTarget(entry: String, portOverride: Int?): String {
+    internal fun formatHostTarget(entry: String, portOverride: Int?): String {
         val trimmed = entry.trim()
-        if (portOverride == null || portOverride <= 0) return trimmed
         if (trimmed.startsWith("http://", ignoreCase = true) ||
             trimmed.startsWith("https://", ignoreCase = true)
         ) {
             return trimmed
         }
+        val isBareIpv6 = !trimmed.startsWith("[") && trimmed.count { it == ':' } >= 2
+        if (portOverride == null || portOverride <= 0) {
+            return if (isBareIpv6) "[$trimmed]" else trimmed
+        }
+        if (isBareIpv6) {
+            return "[$trimmed]:$portOverride"
+        }
         if (':' in trimmed && !trimmed.startsWith("[")) {
+            return trimmed
+        }
+        if (trimmed.startsWith("[") && trimmed.contains("]:")) {
             return trimmed
         }
         return "$trimmed:$portOverride"
@@ -255,41 +283,60 @@ object LanAiDiscovery {
             }
         }
 
-        // Step B: Parallel bounded /24 LAN scan with early exit on first verified ok service
+        // Step B: Parallel bounded /24 LAN scan with immediate sibling cancellation on first verified ok service
         if (scanHosts.isNotEmpty()) {
             val foundOk = AtomicReference<LocalAiDetectResult?>(null)
             val foundRunning = AtomicReference<LocalAiDetectResult?>(fallbackRunning)
             val sem = Semaphore(MAX_SCAN_CONCURRENCY)
+            val activeSockets = Collections.newSetFromMap(ConcurrentHashMap<Socket, Boolean>())
+
+            fun closeActiveSockets() {
+                for (s in activeSockets.toList()) {
+                    runCatching { s.close() }
+                }
+                activeSockets.clear()
+            }
 
             try {
                 coroutineScope {
-                    val jobs = scanHosts.map { entry ->
-                        async(Dispatchers.IO) {
-                            if (foundOk.get() != null) return@async
-                            sem.withPermit {
-                                currentCoroutineContext().ensureActive()
-                                if (foundOk.get() != null) return@withPermit
-                                val targetStr = formatHostTarget(entry, portOverride)
-                                val hp = parseHostAndPort(targetStr, defaultPort) ?: return@withPermit
-                                if (!tcpPortOpen(hp.first, hp.second, SCAN_TCP_TIMEOUT_MS)) return@withPermit
-                                if (foundOk.get() != null) return@withPermit
-                                val res = translator.detectLocalAiService(
-                                    backend = normBackend,
-                                    hostOrUrl = targetStr,
-                                    timeoutMs = DETECT_HTTP_TIMEOUT_MS,
-                                )
-                                if (res.ok) {
-                                    foundOk.compareAndSet(null, res)
-                                } else if (res.running) {
-                                    foundRunning.compareAndSet(null, res)
+                    val scanJob = launch {
+                        val scanScope = this
+                        for (entry in scanHosts) {
+                            launch(Dispatchers.IO) {
+                                if (foundOk.get() != null) return@launch
+                                sem.withPermit {
+                                    currentCoroutineContext().ensureActive()
+                                    if (foundOk.get() != null) return@withPermit
+                                    val targetStr = formatHostTarget(entry, portOverride)
+                                    val hp = parseHostAndPort(targetStr, defaultPort) ?: return@withPermit
+                                    if (!tcpPortOpen(hp.first, hp.second, SCAN_TCP_TIMEOUT_MS, activeSockets)) {
+                                        return@withPermit
+                                    }
+                                    if (foundOk.get() != null) return@withPermit
+                                    val res = translator.detectLocalAiService(
+                                        backend = normBackend,
+                                        hostOrUrl = targetStr,
+                                        timeoutMs = DETECT_HTTP_TIMEOUT_MS,
+                                    )
+                                    if (res.ok) {
+                                        if (foundOk.compareAndSet(null, res)) {
+                                            scanScope.cancel()
+                                            closeActiveSockets()
+                                        }
+                                    } else if (res.running) {
+                                        foundRunning.compareAndSet(null, res)
+                                    }
                                 }
                             }
                         }
                     }
-                    jobs.awaitAll()
+                    scanJob.join()
                 }
             } catch (ce: CancellationException) {
+                closeActiveSockets()
                 throw ce
+            } finally {
+                closeActiveSockets()
             }
 
             foundOk.get()?.let { return@withContext it }

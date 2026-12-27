@@ -36,6 +36,7 @@ from foxo.translation import (
     _session,
     _unregister_active_response,
     is_local_ai_url,
+    strip_think_tags,
 )
 
 CLIPBOARD_TONES = ('polite', 'casual')
@@ -758,6 +759,7 @@ def translate_clipboard_text(
             return None, 'cancelled', _error_message_for_code('cancelled')
         resp = None
         req_is_local = is_local_ai_url(ai_info['endpoint'])
+        req_timeout = (8, 45) if req_is_local else (8, 18)
         extra_kwargs = {'proxies': dict(_LOCAL_NO_PROXY)} if req_is_local else {}
         try:
             try:
@@ -765,7 +767,7 @@ def translate_clipboard_text(
                     ai_info['endpoint'],
                     json=req_payload,
                     headers=headers,
-                    timeout=(8, 18),
+                    timeout=req_timeout,
                     stream=True,
                     **extra_kwargs,
                 )
@@ -774,7 +776,7 @@ def translate_clipboard_text(
                     ai_info['endpoint'],
                     json=req_payload,
                     headers=headers,
-                    timeout=(8, 18),
+                    timeout=req_timeout,
                     **extra_kwargs,
                 )
             _register_active_response(cancel_event, resp)
@@ -838,9 +840,10 @@ def translate_clipboard_text(
             return None, '', False, tr('AI 返回为空')
         choice0 = choices[0] or {}
         msg = choice0.get('message') or {}
-        content = (msg.get('content') or '').strip()
+        raw_content = (msg.get('content') or '').strip()
+        content = strip_think_tags(raw_content)
         finish_reason = str(choice0.get('finish_reason') or '')
-        has_reasoning = bool((msg.get('reasoning_content') or '').strip())
+        has_reasoning = bool((msg.get('reasoning_content') or '').strip()) or ('<think' in raw_content.lower())
         return content, finish_reason, has_reasoning, ''
 
     try:

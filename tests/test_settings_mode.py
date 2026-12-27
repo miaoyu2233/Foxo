@@ -1456,6 +1456,170 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
                 panel.close()
                 self.app.processEvents()
 
+    def test_audit_ui_p0_p1_regressions(self):
+        """回归验证 #235 P0/P1 修复：dispatch_worker 透传 src_lang、F10 线程回收、三语测试弹窗、三语全局词典、启动前预检与在线包语言标签"""
+        import copy
+        from unittest.mock import MagicMock
+        from foxo.ui.settings_window import (
+            SettingsWindow,
+            _TestTranslationThread,
+            _TranslationTestDialog,
+            _format_pack_lang_pair,
+            _TEST_SAMPLE_BY_LANG,
+        )
+        from foxo.ui.game_dict_dialog import GameDictDialog
+        from foxo.config import game_dict, game_dict_ko, game_dict_en
+
+        # P1 #6: 在线词库语言对本地化格式化
+        self.assertEqual(_format_pack_lang_pair('ja', 'zh-CN'), '日语 -> 简体中文')
+        self.assertEqual(_format_pack_lang_pair('ko', 'zh-CN'), '韩语 -> 简体中文')
+        self.assertEqual(_format_pack_lang_pair('en', 'zh-CN'), '英语 -> 简体中文')
+
+        orig_lang = get_language()
+        orig_src = config.get('src_lang', 'ja')
+        orig_warmup = config.get('ocr_warmup', True)
+        orig_mode = config.get('translation_mode', 'online')
+        orig_ai_mode = config.get('ai_mode', 'cloud')
+        orig_ai = copy.deepcopy(config.get('ai', {}))
+        orig_pack = config.get('active_game_pack', 'azur_promilia')
+        config['ocr_warmup'] = False
+
+        win = None
+        dlg_dict = None
+        try:
+            with patch('foxo.config.save_config'), \
+                 patch('foxo.ui.settings_window.save_config'), \
+                 patch('foxo.ui.settings_window.GlobalHotkeyManager.register_defaults'), \
+                 patch('foxo.ui.settings_window.SettingsWindow._preload_ocr'), \
+                 patch('foxo.ui.settings_window.QSystemTrayIcon.show'), \
+                 patch('foxo.ui.settings_window.translate_pool.shutdown'):
+                set_language('zh')
+                config['src_lang'] = 'ko'
+                config['translation_mode'] = 'online'
+                config['ai_mode'] = 'cloud'
+                config['ai'] = {
+                    'base_url': 'https://api.deepseek.com/v1',
+                    'api_key': 'sk-test-valid',
+                    'model': 'deepseek-flash',
+                }
+                win = SettingsWindow()
+                win.setAttribute(Qt.WA_DontShowOnScreen, True)
+                win.show()
+                self.app.processEvents()
+
+                # P0 #1: dispatch_worker 必须把当前 src_lang ('ko' / 'en' / 'ja') 透传给 TranslationWorker
+                created_src_langs = []
+
+                class _FakeWorker:
+                    def __init__(self, src_lang, dest_lang, **_kw):
+                        created_src_langs.append(src_lang)
+                        for sig in (
+                            'result_ready', 'batch_start', 'prune_stale', 'ai_latency',
+                            'batch_done', 'finished_status', 'finished_error',
+                            'overlay_geometry', 'progress', 'recheck_needed', 'finished',
+                        ):
+                            setattr(self, sig, MagicMock())
+                    def isRunning(self):
+                        return False
+                    def start(self):
+                        pass
+
+                with patch('foxo.ui.settings_window.TranslationWorker', _FakeWorker):
+                    for lang in ('ko', 'en', 'ja'):
+                        win.set_src_lang(lang, animate=False)
+                        win.worker = None
+                        win.dispatch_worker()
+                    win.worker = None
+                self.assertEqual(created_src_langs, ['ko', 'en', 'ja'])
+
+                # P0 #2: 快速连按 F10 时，前一个仍在运行的 _clip_thread 必须被安全移入 _retiring_clip_threads
+                fake_prev = MagicMock()
+                fake_prev.isRunning.return_value = True
+                win._clip_thread = fake_prev
+
+                class _FakeClipThread:
+                    def __init__(self, *a, **kw):
+                        self.finished_result = MagicMock()
+                        self.finished = MagicMock()
+                    def isRunning(self):
+                        return False
+                    def start(self):
+                        pass
+
+                fake_clip = MagicMock()
+                fake_clip.text.return_value = '你好队友'
+                with patch('foxo.ui.settings_window.QApplication.clipboard', return_value=fake_clip), \
+                     patch('foxo.ui.settings_window._ClipboardTranslateThread', _FakeClipThread):
+                    win.trigger_clipboard_translation()
+                self.assertIn(fake_prev, win._retiring_clip_threads)
+                win._clip_thread = None
+                win._retiring_clip_threads.clear()
+
+                # P1 #3: 测试翻译弹窗与线程跟随当前 src_lang（韩语 / 英语样本与源语言参数）
+                for lang, hdr_expect in (('ko', '原文（韩语）'), ('en', '原文（英语）'), ('ja', '原文（日语）')):
+                    config['src_lang'] = lang
+                    tdlg = _TranslationTestDialog(parent=win, provider='ai', src_lang=lang)
+                    self.assertEqual(tdlg._text, _TEST_SAMPLE_BY_LANG[lang])
+                    self.assertEqual(tdlg.src_header_label.text(), hdr_expect)
+                    tdlg.close()
+                    with patch('foxo.translation.translate_ai_chunk', return_value=({0: '译文'}, None)) as mock_c:
+                        th = _TestTranslationThread(_TEST_SAMPLE_BY_LANG[lang], 'ai', src_lang=lang)
+                        th.run()
+                        self.assertEqual(mock_c.call_args.args[2], lang)
+                        th.deleteLater()
+
+                # P1 #5: 在线模式下本地空模型或云端缺 Key 时，toggle_translation 拦截而不隐藏主窗口
+                config['translation_mode'] = 'online'
+                config['ai_mode'] = 'lmstudio'
+                config['ai'] = {'base_url': 'http://127.0.0.1:1234/v1', 'api_key': '', 'model': ''}
+                win.running = False
+                win.show()
+                with patch.object(win, 'start_translation') as mock_start, \
+                     patch.object(win, '_show_toast') as mock_toast:
+                    win.toggle_translation()
+                mock_start.assert_not_called()
+                mock_toast.assert_called_once()
+                self.assertTrue(win.isVisible())
+
+                config['ai_mode'] = 'cloud'
+                config['ai'] = {'base_url': 'https://api.deepseek.com/v1', 'api_key': '', 'model': 'deepseek-flash'}
+                with patch.object(win, 'start_translation') as mock_start2, \
+                     patch.object(win, '_show_toast') as mock_toast2:
+                    win.toggle_translation()
+                mock_start2.assert_not_called()
+                mock_toast2.assert_called_once()
+
+                # P1 #4: GameDictDialog 支持分别查看/编辑日语、韩语、英语通用词典，并在无游戏包时默认选中当前语言词典
+                config['active_game_pack'] = 'none'
+                config['src_lang'] = 'ko'
+                dlg_dict = GameDictDialog()
+                dlg_dict.setAttribute(Qt.WA_DontShowOnScreen, True)
+                self.assertEqual(dlg_dict._current_target_id(), '__global_ko__')
+                self.assertIs(dlg_dict._get_active_terms_dict(), game_dict_ko)
+                idx_en = dlg_dict.target_combo.findData('__global_en__')
+                self.assertGreaterEqual(idx_en, 0)
+                dlg_dict.target_combo.setCurrentIndex(idx_en)
+                self.assertIs(dlg_dict._get_active_terms_dict(), game_dict_en)
+                idx_ja = dlg_dict.target_combo.findData('__global_ja__')
+                self.assertGreaterEqual(idx_ja, 0)
+                dlg_dict.target_combo.setCurrentIndex(idx_ja)
+                self.assertIs(dlg_dict._get_active_terms_dict(), game_dict)
+        finally:
+            config['src_lang'] = orig_src
+            config['ocr_warmup'] = orig_warmup
+            config['translation_mode'] = orig_mode
+            config['ai_mode'] = orig_ai_mode
+            config['ai'] = orig_ai
+            config['active_game_pack'] = orig_pack
+            with patch('foxo.config.save_config'):
+                set_language(orig_lang)
+            if dlg_dict is not None:
+                dlg_dict.close()
+            if win is not None:
+                win.overlay.close()
+                win.close()
+            self.app.processEvents()
+
 
 if __name__ == '__main__':
     unittest.main()

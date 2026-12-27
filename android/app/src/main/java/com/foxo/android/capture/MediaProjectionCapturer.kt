@@ -209,13 +209,14 @@ class MediaProjectionCapturer(
     fun captureLatestBitmap(): Bitmap? = captureLatestBitmap(requireFresh = false, timeoutMs = 150L)
 
     fun captureLatestBitmap(requireFresh: Boolean, timeoutMs: Long = 160L): Bitmap? {
+        val cacheForFallback = !requireFresh
         val genBefore = frameGeneration.get()
-        val immediate = acquireAndCopyBitmap()
+        val immediate = acquireAndCopyBitmap(cacheForFallback = cacheForFallback)
         if (immediate != null) return immediate
 
         if (timeoutMs > 0L) {
             waitForFrameAdvance(genBefore, timeoutMs)
-            val afterWait = acquireAndCopyBitmap()
+            val afterWait = acquireAndCopyBitmap(cacheForFallback = cacheForFallback)
             if (afterWait != null) return afterWait
         }
 
@@ -245,7 +246,7 @@ class MediaProjectionCapturer(
         }
     }
 
-    private fun acquireAndCopyBitmap(): Bitmap? {
+    private fun acquireAndCopyBitmap(cacheForFallback: Boolean): Bitmap? {
         synchronized(lock) {
             if (released) return null
             val reader = imageReader ?: return null
@@ -257,7 +258,7 @@ class MediaProjectionCapturer(
 
             return try {
                 val bmp = imageToBitmap(image)
-                if (bmp != null) {
+                if (bmp != null && cacheForFallback) {
                     lastCapturedBitmap?.let { prev ->
                         if (!prev.isRecycled) prev.recycle()
                     }

@@ -517,8 +517,20 @@ class PpOcrV5Engine private constructor(
                         opts.addNnapi()
                         return env.createSession(modelPath, opts)
                     }
-                } catch (_: Exception) {
+                } catch (_: Throwable) {
                 }
+            }
+            try {
+                configureOptions(maxOrtThreads).use { xnnOpts ->
+                    val xnnParams = if (maxOrtThreads > 0) {
+                        mapOf("intra_op_num_threads" to maxOrtThreads.toString())
+                    } else {
+                        emptyMap()
+                    }
+                    xnnOpts.addXnnpack(xnnParams)
+                    return env.createSession(modelPath, xnnOpts)
+                }
+            } catch (_: Throwable) {
             }
             return configureOptions(maxOrtThreads).use { cpuOpts ->
                 env.createSession(modelPath, cpuOpts)
@@ -532,6 +544,7 @@ class PpOcrV5Engine private constructor(
                     setIntraOpNumThreads(maxOrtThreads)
                 }
                 setInterOpNumThreads(1)
+                runCatching { addConfigEntry("session.intra_op.allow_spinning", "0") }
             }
         }
 

@@ -252,6 +252,100 @@ object GlossaryScanner {
     }
 }
 
+internal class ThinkTagStreamFilter {
+    private val pending = StringBuilder()
+    private var insideThink = false
+    private var seenThink = false
+
+    fun hasSeenThink(): Boolean = seenThink
+
+    fun feed(chunk: String?): String {
+        if (chunk.isNullOrEmpty()) return ""
+        pending.append(chunk)
+        val out = StringBuilder()
+        while (pending.isNotEmpty()) {
+            if (!insideThink) {
+                val idx = indexOfIgnoreCase(pending, OPEN_TAG)
+                if (idx >= 0) {
+                    if (idx > 0) out.append(pending, 0, idx)
+                    pending.delete(0, idx + OPEN_TAG.length)
+                    insideThink = true
+                    seenThink = true
+                } else {
+                    val keep = trailingPrefixLen(pending, OPEN_TAG)
+                    val emitLen = pending.length - keep
+                    if (emitLen > 0) {
+                        out.append(pending, 0, emitLen)
+                        pending.delete(0, emitLen)
+                    }
+                    break
+                }
+            } else {
+                val idx = indexOfIgnoreCase(pending, CLOSE_TAG)
+                if (idx >= 0) {
+                    pending.delete(0, idx + CLOSE_TAG.length)
+                    insideThink = false
+                } else {
+                    val keep = trailingPrefixLen(pending, CLOSE_TAG)
+                    val dropLen = pending.length - keep
+                    if (dropLen > 0) {
+                        pending.delete(0, dropLen)
+                    }
+                    break
+                }
+            }
+        }
+        return out.toString()
+    }
+
+    fun flush(): String {
+        if (insideThink) {
+            pending.setLength(0)
+            return ""
+        }
+        val rem = pending.toString()
+        pending.setLength(0)
+        return rem
+    }
+
+    companion object {
+        private const val OPEN_TAG = "<think>"
+        private const val CLOSE_TAG = "</think>"
+
+        private fun indexOfIgnoreCase(buf: StringBuilder, needle: String): Int {
+            val maxStart = buf.length - needle.length
+            if (maxStart < 0) return -1
+            for (i in 0..maxStart) {
+                var matched = true
+                for (j in needle.indices) {
+                    if (buf[i + j].lowercaseChar() != needle[j]) {
+                        matched = false
+                        break
+                    }
+                }
+                if (matched) return i
+            }
+            return -1
+        }
+
+        private fun trailingPrefixLen(buf: StringBuilder, tag: String): Int {
+            val maxCheck = min(buf.length, tag.length - 1)
+            for (len in maxCheck downTo 1) {
+                val start = buf.length - len
+                var matched = true
+                for (j in 0 until len) {
+                    if (buf[start + j].lowercaseChar() != tag[j]) {
+                        matched = false
+                        break
+                    }
+                }
+                if (matched) return len
+            }
+            return 0
+        }
+    }
+}
+
 class IncrementalJsonPairExtractor {
     private enum class State {
         SEEK,
@@ -264,6 +358,7 @@ class IncrementalJsonPairExtractor {
         DONE,
     }
 
+    private val thinkFilter = ThinkTagStreamFilter()
     private var started = false
     private var state = State.SEEK
     private var inStr = false
@@ -277,6 +372,19 @@ class IncrementalJsonPairExtractor {
 
     fun feed(text: String?): List<Pair<String, String>> {
         if (text.isNullOrEmpty() || state == State.DONE) return emptyList()
+        val filtered = thinkFilter.feed(text)
+        if (filtered.isEmpty()) return emptyList()
+        return feedFiltered(filtered)
+    }
+
+    fun finish(): List<Pair<String, String>> {
+        if (state == State.DONE) return emptyList()
+        val tail = thinkFilter.flush()
+        if (tail.isEmpty()) return emptyList()
+        return feedFiltered(tail)
+    }
+
+    private fun feedFiltered(text: String): List<Pair<String, String>> {
         val pairs = ArrayList<Pair<String, String>>()
 
         for (ch in text) {
@@ -454,6 +562,14 @@ object AiPromptBuilder {
 
     private val HIGH_TTFT_PROXY_HOSTS = listOf("open-design.ai", "openrouter.ai")
     private val RE_JSON_FENCE = Regex("""```(?:json)?\s*(\{.*?\})\s*```""", RegexOption.DOT_MATCHES_ALL)
+    private val RE_THINK_BLOCK = Regex("""<think>.*?</think>""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+    private val RE_THINK_UNCLOSED = Regex("""<think>.*$""", setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE))
+
+    fun stripThinkTags(content: String?): String {
+        if (content.isNullOrBlank()) return ""
+        val withoutClosed = RE_THINK_BLOCK.replace(content, "")
+        return RE_THINK_UNCLOSED.replace(withoutClosed, "").trim()
+    }
 
     fun buildStaticSystemPrompt(srcLang: String = "ja", destLang: String = "zh-CN", isBatch: Boolean = true): String {
         val srcName = LANG_NAME_MAP[srcLang] ?: srcLang
@@ -554,7 +670,8 @@ object AiPromptBuilder {
 
     fun extractJsonObject(content: String?): JSONObject? {
         if (content.isNullOrBlank()) return null
-        val raw = content.trim()
+        val raw = stripThinkTags(content)
+        if (raw.isEmpty()) return null
         val fenceMatch = RE_JSON_FENCE.find(raw)
         val jsonStr = if (fenceMatch != null) {
             fenceMatch.groupValues[1].trim()
@@ -606,6 +723,14 @@ object AiPromptBuilder {
         turboChunkSize: Int = 6,
         maxConcurrency: Int = 8,
     ): AiChunkStrategy {
+        if (NetworkSecurityGuard.isLoopbackOrPrivateLanUrl(baseUrl)) {
+            return AiChunkStrategy(
+                turboMode = true,
+                chunkSize = 18,
+                longTextLen = 120,
+                maxConcurrency = 1,
+            )
+        }
         val urlL = baseUrl.lowercase()
         val isHighTtft = HIGH_TTFT_PROXY_HOSTS.any { it in urlL } || (lastTtftMs != null && lastTtftMs >= 1200)
         if (!turboMode) {
@@ -736,6 +861,7 @@ class AiTranslator(
     private val directLocalClient: OkHttpClient by lazy {
         httpClient.newBuilder()
             .proxy(Proxy.NO_PROXY)
+            .readTimeout(60, TimeUnit.SECONDS)
             .build()
     }
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -970,20 +1096,21 @@ class AiTranslator(
                     r = openPost(payload)
                 }
 
-                if (r.code == 400 && (
+                if ((r.code == 400 || r.code == 422) && (
                         payload.has("stream_options") ||
                             payload.has("response_format") ||
                             payload.optBoolean("stream", false) ||
                             speedOptKeys.any { payload.has(it) }
                         )
                 ) {
+                    val errCode = r.code
                     val errBody = r.body?.string().orEmpty()
-                    val errLow = extractHttpError(r.code, errBody).lowercase()
-                    val dropStreamOpt = payload.has("stream_options") &&
+                    val errLow = extractHttpError(errCode, errBody).lowercase()
+                    var dropStreamOpt = payload.has("stream_options") &&
                         listOf("stream_options", "usage", "unknown", "extra", "invalid", "unsupported").any { it in errLow }
-                    val dropRespFmt = payload.has("response_format") &&
+                    var dropRespFmt = payload.has("response_format") &&
                         listOf("response_format", "json_object", "json_schema").any { it in errLow }
-                    val dropSpeedOpts = if (listOf("thinking", "reasoning", "enable_thinking").any { it in errLow }) {
+                    var dropSpeedOpts = if (listOf("thinking", "reasoning", "enable_thinking").any { it in errLow }) {
                         speedOptKeys.filter { payload.has(it) }
                     } else {
                         emptyList()
@@ -991,6 +1118,12 @@ class AiTranslator(
                     val dropStream = payload.optBoolean("stream", false) &&
                         !dropStreamOpt &&
                         "stream" in errLow
+                    // Some local OpenAI-compatible servers return generic HTTP 422 for unsupported optional params.
+                    if (errCode == 422 && !dropStreamOpt && !dropRespFmt && dropSpeedOpts.isEmpty() && !dropStream) {
+                        dropStreamOpt = payload.has("stream_options")
+                        dropRespFmt = payload.has("response_format")
+                        dropSpeedOpts = speedOptKeys.filter { payload.has(it) }
+                    }
                     if (dropStreamOpt || dropRespFmt || dropSpeedOpts.isNotEmpty() || dropStream) {
                         closeActive()
                         if (cancelToken?.isCancelled() == true) return AiChunkResult(emptyMap())
@@ -1008,13 +1141,12 @@ class AiTranslator(
                         t0Ns = System.nanoTime()
                         r = openPost(payload)
                     } else {
-                        val code400 = r.code
                         closeActive()
-                        return AiChunkResult(emptyMap(), extractHttpError(code400, errBody))
+                        return AiChunkResult(emptyMap(), extractHttpError(errCode, errBody))
                     }
                 }
 
-                if (r.code == 400 && payload.optBoolean("stream", false)) {
+                if ((r.code == 400 || r.code == 422) && payload.optBoolean("stream", false)) {
                     val errBody = r.body?.string().orEmpty()
                     val errMsg = extractHttpError(r.code, errBody)
                     closeActive()
@@ -1115,8 +1247,10 @@ class AiTranslator(
                         if (choices != null && choices.length() > 0) {
                             val choice0 = choices.optJSONObject(0) ?: JSONObject()
                             val msg0 = choice0.optJSONObject("message") ?: JSONObject()
-                            val content = msg0.optString("content", "").trim()
-                            val hasReasoning = msg0.optString("reasoning_content", "").isNotBlank()
+                            val rawContent = msg0.optString("content", "").trim()
+                            val content = AiPromptBuilder.stripThinkTags(rawContent)
+                            val hasReasoning = msg0.optString("reasoning_content", "").isNotBlank() ||
+                                rawContent.contains("<think>", ignoreCase = true)
                             val finishReason = choice0.optString("finish_reason", "")
                             if (content.isEmpty()) {
                                 val retryPayload = nextPayloadForEmptyRetry(hasReasoning, finishReason)
@@ -1218,6 +1352,7 @@ class AiTranslator(
         var ttftMs: Int? = null
         var finishReason: String? = null
         var apiError = ""
+        val thinkFilter = ThinkTagStreamFilter()
         val pairExtractor = if (onPair != null) IncrementalJsonPairExtractor() else null
 
         val source = resp.body?.source()
@@ -1261,8 +1396,9 @@ class AiTranslator(
                 }
                 if (dText.isNotEmpty()) {
                     contentParts.append(dText)
-                    if (pairExtractor != null && onPair != null) {
-                        for ((kStr, vStr) in pairExtractor.feed(dText)) {
+                    val filteredDelta = thinkFilter.feed(dText)
+                    if (filteredDelta.isNotEmpty() && pairExtractor != null && onPair != null) {
+                        for ((kStr, vStr) in pairExtractor.feed(filteredDelta)) {
                             if (cancelToken?.isCancelled() == true) break
                             onPair(kStr, vStr)
                         }
@@ -1271,7 +1407,21 @@ class AiTranslator(
             }
         }
 
-        val content = contentParts.toString().trim()
+        val flushedTail = thinkFilter.flush()
+        if (pairExtractor != null && onPair != null && cancelToken?.isCancelled() != true) {
+            if (flushedTail.isNotEmpty()) {
+                for ((kStr, vStr) in pairExtractor.feed(flushedTail)) {
+                    if (cancelToken?.isCancelled() == true) break
+                    onPair(kStr, vStr)
+                }
+            }
+            for ((kStr, vStr) in pairExtractor.finish()) {
+                if (cancelToken?.isCancelled() == true) break
+                onPair(kStr, vStr)
+            }
+        }
+
+        val content = AiPromptBuilder.stripThinkTags(contentParts.toString())
         val rawOutput = contentParts.toString() + reasoningParts.toString()
         return SseParseResult(
             content = content,
@@ -1280,7 +1430,7 @@ class AiTranslator(
             usageCompletionTokens = usageTokens,
             rawOutputText = rawOutput,
             finishReason = finishReason,
-            hasReasoning = reasoningParts.isNotEmpty(),
+            hasReasoning = reasoningParts.isNotEmpty() || thinkFilter.hasSeenThink(),
         )
     }
 
@@ -1311,7 +1461,12 @@ class AiTranslator(
         ) {
             rawInput
         } else {
-            "http://$rawInput"
+            val bracketed = if (!rawInput.startsWith("[") && rawInput.count { it == ':' } >= 2) {
+                "[$rawInput]"
+            } else {
+                rawInput
+            }
+            "http://$bracketed"
         }
 
         val parsedUri = try {

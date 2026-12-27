@@ -82,8 +82,9 @@ class MainActivityLaunchSmokeTest {
         composeRule.waitForIdle()
         findFirstMatchingNode("翻译源", "Translation").assertIsDisplayed()
 
-        // Expand AI Quick Presets collapsible bar on Translation sub-tab & verify Official API jump button
+        // Expand AI Quick Presets collapsible bar on Translation sub-tab & verify Official API jump + Test Translate
         findFirstMatchingNode("跳转到官方 API 页面", "Open Official API Page").performScrollTo().assertIsDisplayed()
+        findFirstMatchingNode("测试翻译", "Test Translate").performScrollTo().assertIsDisplayed()
         findFirstMatchingNode("AI 快捷预设", "AI Quick Presets").performScrollTo().performClick()
         composeRule.waitForIdle()
 
@@ -101,6 +102,7 @@ class MainActivityLaunchSmokeTest {
         )
         findFirstMatchingNode("自动检测局域网", "扫描中...", "Scan LAN", "Scanning...").performScrollTo().assertIsDisplayed()
         findFirstMatchingNode("本机 127.0.0.1", "Local 127.0.0.1").performScrollTo().assertIsDisplayed()
+        findFirstMatchingNode("测试翻译", "Test Translate").performScrollTo().assertIsDisplayed()
         // Switch back to Online AI mode
         findFirstMatchingNode("在线 AI", "Online AI").performScrollTo().performClick()
         composeRule.waitForIdle()

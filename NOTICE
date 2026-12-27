@@ -41,3 +41,32 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+========================================================================
+Third-Party OCR Models & Fonts Attribution
+========================================================================
+
+1. PaddleOCR / RapidOCR Pretrained & Exported ONNX Models (Apache License 2.0)
+   - Upstream projects:
+     * PaddleOCR (https://github.com/PaddlePaddle/PaddleOCR)
+       Copyright (c) PaddlePaddle Authors. Licensed under the Apache License, Version 2.0.
+     * RapidOCR (https://github.com/RapidAI/RapidOCR)
+       Copyright (c) RapidAI Authors. Licensed under the Apache License, Version 2.0.
+   - Covered bundled / on-demand model weights and dictionaries:
+     * ch_PP-OCRv5_det_mobile.onnx
+     * ch_PP-OCRv5_rec_mobile.onnx / ch_PP-OCRv5_rec_mobile_fp16.onnx / ppocrv5_dict.txt
+     * korean_PP-OCRv5_rec_mobile.onnx / korean_PP-OCRv5_rec_mobile_fp16.onnx / ppocrv5_korean_dict.txt
+     * PP-OCRv6_medium_rec_ja_ui.onnx / PP-OCRv6_medium_rec_ja_ui_fp16.onnx
+     * PP-OCRv5_server_rec_ja_ui.onnx
+
+2. ExpGiftia/Foxo Japanese UI Fine-Tuned OCR Weights (Apache License 2.0)
+   - Source: https://github.com/ExpGiftia/Foxo (v0.4.0)
+   - Japanese game UI CTC fine-tuning of PaddleOCR PP-OCRv6 medium and PP-OCRv5 server
+     recognition models, including the FP16 DirectML derivative bundled with Foxo Windows.
+   - Licensed under the Apache License, Version 2.0:
+     https://www.apache.org/licenses/LICENSE-2.0
+
+3. Noto Sans SC Font (SIL Open Font License 1.1)
+   - Copyright (c) Google LLC (https://github.com/notofonts/noto-cjk)
+   - Licensed under the SIL Open Font License, Version 1.1:
+     https://openfontlicense.org/

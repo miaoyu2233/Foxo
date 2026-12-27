@@ -285,7 +285,7 @@ class GamePack:
         self.raw_data = data or {}
         self.meta = self.raw_data.get('meta', {})
         self.name = self.meta.get('name', pack_id)
-        self.src_lang = str(self.meta.get('src_lang') or 'ja').strip() or 'ja'
+        self.src_lang = str(self.meta.get('src_lang') or 'ja').strip().lower() or 'ja'
         self.terms = dict(self.raw_data.get('terms', {}))
         self.entries = list(self.raw_data.get('entries', []))
         self._cache_lock = threading.Lock()
@@ -836,8 +836,21 @@ class GamePack:
         if not self.file_path:
             os.makedirs(PACKS_DIR, exist_ok=True)
             self.file_path = os.path.join(PACKS_DIR, f'{self.pack_id}.json')
-        with open(self.file_path, 'w', encoding='utf-8') as f:
-            json.dump(self.raw_data, f, ensure_ascii=False, indent=2)
+        parent = os.path.dirname(os.path.abspath(self.file_path))
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        tmp_path = f'{self.file_path}.tmp.{os.getpid()}.{threading.get_ident()}'
+        try:
+            with open(tmp_path, 'w', encoding='utf-8') as f:
+                json.dump(self.raw_data, f, ensure_ascii=False, indent=2)
+                f.flush()
+            os.replace(tmp_path, self.file_path)
+        finally:
+            if os.path.exists(tmp_path):
+                try:
+                    os.remove(tmp_path)
+                except OSError:
+                    pass
 
 
 class GamePackManager:
@@ -901,10 +914,10 @@ class GamePackManager:
             return None
         if src_lang is None:
             from foxo.config import config
-            eff_src = str(config.get('src_lang', 'ja') or 'ja').strip()
+            eff_src = str(config.get('src_lang', 'ja') or 'ja').strip().lower()
         else:
-            eff_src = str(src_lang or '').strip()
-        if eff_src and eff_src != 'auto' and pack.src_lang != eff_src:
+            eff_src = str(src_lang or '').strip().lower()
+        if eff_src and eff_src != 'auto' and pack.src_lang.lower() != eff_src:
             return None
         return pack
 

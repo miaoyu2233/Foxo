@@ -305,9 +305,22 @@ class OcrPostProcessorAndFilterTest {
             OcrBox(77f, 50f, 145f, 74f, "Game"),
             OcrBox(10f, 100f, 95f, 124f, "Critical"),
             OcrBox(102f, 100f, 175f, 124f, "Rate"),
+            OcrBox(10f, 150f, 90f, 174f, "Interact"),
+            OcrBox(98f, 150f, 122f, 174f, "F"),
+            OcrBox(10f, 200f, 70f, 224f, "Menu"),
+            OcrBox(78f, 200f, 118f, 224f, "ESC"),
+            OcrBox(10f, 250f, 65f, 274f, "Open"),
+            OcrBox(70f, 250f, 82f, 274f, "A"),
         )
         val enRowMerged = OcrPostProcessor.mergeSameRowFragments(enRow, srcLang = "en")
-        assertEquals(listOf("Start Game", "Critical Rate"), enRowMerged.map { it.text })
+        val enTexts = enRowMerged.map { it.text }
+        assertTrue("Start Game" in enTexts)
+        assertTrue("Critical Rate" in enTexts)
+        assertTrue("Interact" in enTexts)
+        assertFalse("Interact F" in enTexts)
+        assertTrue("Menu" in enTexts)
+        assertFalse("Menu ESC" in enTexts)
+        assertTrue("Open A" in enTexts)
 
         val enPara = listOf(
             OcrBox(20f, 100f, 300f, 124f, "Increases attack power by 20%"),

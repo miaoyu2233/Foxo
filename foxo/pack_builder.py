@@ -329,7 +329,10 @@ def _call_builder_api(
             raise InterruptedError('cancelled')
         resp = None
         try:
-            resp = _session.post(url, headers=headers, json=payload, timeout=timeout)
+            try:
+                resp = _session.post(url, headers=headers, json=payload, timeout=timeout, stream=True)
+            except TypeError:
+                resp = _session.post(url, headers=headers, json=payload, timeout=timeout)
             _register_active_response(cancel_event, resp)
             status = getattr(resp, 'status_code', 0)
             if status == 400 and attempt == 0:

@@ -29,6 +29,10 @@ class TestLocalAiUrlAndConfig(unittest.TestCase):
             'http://[::1]:11434/v1',
             'https://LOCALHOST:1234/v1',
             '127.0.0.1:11434',
+            'http://192.168.1.10:11434/v1',
+            'http://10.0.0.5:1234/v1',
+            'http://172.16.0.8:1234/v1',
+            'http://169.254.1.2:1234/v1',
         ):
             self.assertTrue(trans_mod.is_local_ai_url(local_url), local_url)
 
@@ -37,8 +41,11 @@ class TestLocalAiUrlAndConfig(unittest.TestCase):
             'https://api.deepseek.com/v1',
             'https://dashscope.aliyuncs.com/compatible-mode/v1',
             'http://127.0.0.1.evil.com:11434/v1',
+            'http://192.168.1.10.evil.com:1234/v1',
             'http://localhost.example.com/v1',
-            'http://192.168.1.10:11434/v1',
+            'http://172.32.0.1:1234/v1',
+            'http://8.8.8.8:1234/v1',
+            'http://0.0.0.0:11434/v1',
         ):
             self.assertFalse(trans_mod.is_local_ai_url(remote_url), remote_url)
 

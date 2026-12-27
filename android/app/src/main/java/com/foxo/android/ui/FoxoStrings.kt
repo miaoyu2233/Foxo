@@ -134,6 +134,9 @@ data class FoxoLocalAiStrings(
     val localAiModelLabel: String,
     val localAiModelLoadedTag: String,
     val localAiEndpointFmt: String,
+    val btnTestTranslate: String,
+    val testingTranslate: String,
+    val testTranslateRunning: String,
 )
 
 @Immutable
@@ -502,6 +505,9 @@ private val FoxoStringsZh = FoxoStrings(
         localAiModelLabel = "已选模型",
         localAiModelLoadedTag = "（已加载）",
         localAiEndpointFmt = "接口地址：%s · 无需 API Key",
+        btnTestTranslate = "测试翻译",
+        testingTranslate = "测试中...",
+        testTranslateRunning = "正在发送测试句并等待译文返回...",
     ),
     sectionApiConfig = "接口与模型",
     labelBaseUrl = "接口地址 (Base URL)",
@@ -874,6 +880,9 @@ private val FoxoStringsEn = FoxoStrings(
         localAiModelLabel = "Selected Model",
         localAiModelLoadedTag = " (Loaded)",
         localAiEndpointFmt = "Endpoint: %s · No API Key required",
+        btnTestTranslate = "Test Translate",
+        testingTranslate = "Testing...",
+        testTranslateRunning = "Sending sample line and waiting for response...",
     ),
     sectionApiConfig = "Endpoint & Model",
     labelBaseUrl = "Base URL",

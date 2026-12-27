@@ -64,7 +64,7 @@ def scan():
 
     print("\n" + "=" * 60)
     if best_cfg:
-        print(f"🏆 最优组合: max_width={best_cfg[0]}, box_thresh={best_cfg[1]}, unclip_ratio={best_cfg[2]}")
+        print(f"[BEST] 最优组合: max_width={best_cfg[0]}, box_thresh={best_cfg[1]}, unclip_ratio={best_cfg[2]}")
         print(f"   平均耗时: {best_avg:.2f}s, 检测框数: {best_cfg[3]}")
     print("=" * 60)
 

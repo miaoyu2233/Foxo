@@ -1,5 +1,5 @@
 # -*- mode: python ; coding: utf-8 -*-
-"""PyInstaller spec for Foxo v0.7.0 (--onedir 目录打包，供安装程序固实压缩)"""
+"""PyInstaller spec for Foxo v0.8.0 (--onedir 目录打包，供安装程序固实压缩)"""
 
 import os
 from PyInstaller.utils.hooks import collect_data_files, collect_dynamic_libs, collect_submodules
@@ -22,16 +22,19 @@ except Exception:
     wgc_bins = []
     wgc_submods = []
 
-# 仅收集 data/ 下的种子 JSON（词典与词库包），严禁把本地 translate_cache.db* 打包进发行版 exe
+# 显式白名单收集 data/ 下的发行版种子 JSON，避免本地缓存与开发期下载/个人词库混入安装包
+_BUNDLED_DATA_SEED_WHITELIST = (
+    ('data', 'game_dict.json'),
+    ('data', 'game_dict_ko.json'),
+    ('data', 'game_dict_en.json'),
+    (os.path.join('data', 'packs'), 'azur_promilia.json'),
+    (os.path.join('data', 'references'), 'azur_promilia.json'),
+)
 data_jsons = []
-_data_root = os.path.join(PROJ, 'data')
-if os.path.isdir(_data_root):
-    for _root, _dirs, _files in os.walk(_data_root):
-        _dirs[:] = [d for d in _dirs if not d.startswith('.')]
-        _rel_dir = os.path.relpath(_root, PROJ)
-        for _fname in _files:
-            if _fname.endswith('.json'):
-                data_jsons.append((os.path.join(_root, _fname), _rel_dir))
+for _rel_dir, _fname in _BUNDLED_DATA_SEED_WHITELIST:
+    _fpath = os.path.join(PROJ, _rel_dir, _fname)
+    if os.path.isfile(_fpath):
+        data_jsons.append((_fpath, _rel_dir))
 
 # 收集面向 AI 编程工具的内置用户版 Skill 文件（skills/**/*.md）
 skill_files = []
@@ -57,6 +60,7 @@ _BUNDLED_OCR_MODEL_WHITELIST = (
 ocr_model_files = []
 _ocr_model_root = os.path.join(PROJ, 'models', 'ocr')
 _required_jp_onnx = os.path.join(_ocr_model_root, 'ch_PP-OCRv5_rec_mobile.onnx')
+_required_jp_fp16_onnx = os.path.join(_ocr_model_root, 'ch_PP-OCRv5_rec_mobile_fp16.onnx')
 _required_v5_det_onnx = os.path.join(_ocr_model_root, 'ch_PP-OCRv5_det_mobile.onnx')
 _required_jp_dict = os.path.join(_ocr_model_root, 'ppocrv5_dict.txt')
 _required_v6_fp16_onnx = os.path.join(_ocr_model_root, 'PP-OCRv6_medium_rec_ja_ui_fp16.onnx')
@@ -68,6 +72,11 @@ if os.environ.get('FOXO_ALLOW_MISSING_OCR_MODEL') != '1':
         raise FileNotFoundError(
             f'缺少预置 PP-OCRv5 识别模型或文件不完整: {_required_jp_onnx}。'
             '请先在「设置 -> 性能」下载模型或放入 models/ocr/ 后再打包（或设置 FOXO_ALLOW_MISSING_OCR_MODEL=1 跳过检查）。'
+        )
+    if not (os.path.isfile(_required_jp_fp16_onnx) and os.path.getsize(_required_jp_fp16_onnx) >= 500_000):
+        raise FileNotFoundError(
+            f'缺少预置 PP-OCRv5 FP16 识别模型或文件不完整: {_required_jp_fp16_onnx}。'
+            '请确保 ch_PP-OCRv5_rec_mobile_fp16.onnx 存在于 models/ocr/ 后再打包（或设置 FOXO_ALLOW_MISSING_OCR_MODEL=1 跳过检查）。'
         )
     if not (os.path.isfile(_required_v5_det_onnx) and os.path.getsize(_required_v5_det_onnx) >= 1_000_000):
         raise FileNotFoundError(

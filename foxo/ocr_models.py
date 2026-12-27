@@ -66,11 +66,12 @@ KOREAN_DICT_URLS = (
 _dml_available_cache = None
 
 
-def invalidate_ocr_model_cache():
-    """重新探测 DirectML，并在下次使用可选模型时重新校验文件。"""
+def invalidate_ocr_model_cache(clear_digests: bool = True):
+    """重新探测 DirectML，并按需清空模型 SHA-256 校验缓存。"""
     global _dml_available_cache
     _dml_available_cache = None
-    _model_digest.cache_clear()
+    if clear_digests:
+        _model_digest.cache_clear()
 
 
 def is_directml_available() -> bool:
@@ -428,6 +429,8 @@ def _download_with_mirrors(
     expected_sha256=None,
 ):
     """按镜像列表顺序流式下载到临时文件，校验体积与可选 SHA-256 后原子替换"""
+    from foxo.translation import _register_active_response, _unregister_active_response
+
     tmp_path = f'{target_path}.tmp.{os.getpid()}.{threading.get_ident()}'
     last_err = None
     expected_hex = expected_sha256.lower() if expected_sha256 else None
@@ -437,6 +440,9 @@ def _download_with_mirrors(
         resp = None
         try:
             resp = requests.get(url, stream=True, timeout=timeout, allow_redirects=True)
+            _register_active_response(cancel_event, resp)
+            if cancel_event is not None and cancel_event.is_set():
+                raise RuntimeError('下载已取消')
             if resp.status_code >= 400:
                 last_err = f'HTTP {resp.status_code} ({url})'
                 continue
@@ -489,6 +495,7 @@ def _download_with_mirrors(
                 raise
         finally:
             if resp is not None:
+                _unregister_active_response(cancel_event, resp)
                 try:
                     resp.close()
                 except Exception:

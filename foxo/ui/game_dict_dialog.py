@@ -17,7 +17,15 @@ from PySide6.QtWidgets import (
     QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView,
 )
 
-from foxo.config import config, game_dict, save_game_dict
+from foxo.config import (
+    config,
+    game_dict,
+    game_dict_ko,
+    game_dict_en,
+    save_game_dict,
+    save_game_dict_ko,
+    save_game_dict_en,
+)
 from foxo.game_pack import pack_manager, is_entry_enabled
 from foxo.i18n import tr
 from foxo.logo import load_logo_icon_tight
@@ -608,6 +616,32 @@ class GameDictDialog(QWidget):
     def _ref_cat_display(self, cat):
         return tr(_REF_CAT_NAMES.get(cat, cat or 'item'))
 
+    _GLOBAL_TARGET_IDS = ('__global__', '__global_ja__', '__global_ko__', '__global_en__')
+
+    @classmethod
+    def _is_global_target(cls, tid: str) -> bool:
+        return str(tid or '') in cls._GLOBAL_TARGET_IDS
+
+    @staticmethod
+    def _resolve_global_lang(tid: str) -> str:
+        if tid == '__global_ko__':
+            return 'ko'
+        if tid == '__global_en__':
+            return 'en'
+        if tid == '__global_ja__':
+            return 'ja'
+        cur = str(config.get('src_lang', 'ja') or 'ja').strip().lower()
+        return cur if cur in ('ja', 'ko', 'en') else 'ja'
+
+    @classmethod
+    def _get_global_dict_and_saver(cls, tid: str):
+        lang = cls._resolve_global_lang(tid)
+        if lang == 'ko':
+            return game_dict_ko, save_game_dict_ko, '通用韩语词典'
+        if lang == 'en':
+            return game_dict_en, save_game_dict_en, '通用英语词典'
+        return game_dict, save_game_dict, '通用日语词典'
+
     def _reload_targets(self, select_pack_id=None):
         pack_manager.reload()
         self.target_combo.blockSignals(True)
@@ -619,16 +653,28 @@ class GameDictDialog(QWidget):
             self.target_combo.addItem(name, pid)
             if pid == active_id:
                 selected_idx = idx
-        self.target_combo.addItem(tr('通用全局词典 (game_dict.json)'), '__global__')
-        if active_id == 'none':
-            selected_idx = self.target_combo.count() - 1
+
+        cur_lang = str(config.get('src_lang', 'ja') or 'ja').strip().lower()
+        if cur_lang not in ('ja', 'ko', 'en'):
+            cur_lang = 'ja'
+        default_global_tid = f'__global_{cur_lang}__'
+        global_items = (
+            ('__global_ja__', '通用日语词典 (game_dict.json)'),
+            ('__global_ko__', '通用韩语词典 (game_dict_ko.json)'),
+            ('__global_en__', '通用英语词典 (game_dict_en.json)'),
+        )
+        for g_tid, g_label in global_items:
+            idx_g = self.target_combo.count()
+            self.target_combo.addItem(g_label, g_tid)
+            if active_id == g_tid or (active_id in ('none', '__global__', '') and g_tid == default_global_tid):
+                selected_idx = idx_g
         self.target_combo.setCurrentIndex(selected_idx)
         self.target_combo.blockSignals(False)
         self._refresh_views()
 
     def _sync_target_combo_label(self):
         tid = self._current_target_id()
-        if tid == '__global__':
+        if self._is_global_target(tid):
             return
         pack = pack_manager.get_pack(tid)
         if pack is None:
@@ -657,8 +703,9 @@ class GameDictDialog(QWidget):
 
     def _refresh_stats_label(self):
         tid = self._current_target_id()
-        if tid == '__global__':
-            self.stats_lbl.setText(tr('通用词典：{n} 条术语', n=len(game_dict)))
+        if self._is_global_target(tid):
+            gdict, _saver, gname = self._get_global_dict_and_saver(tid)
+            self.stats_lbl.setText(f'{gname}：{len(gdict)} 条术语')
         else:
             pack = pack_manager.get_pack(tid)
             if pack is not None:
@@ -675,8 +722,9 @@ class GameDictDialog(QWidget):
 
     def _get_active_terms_dict(self):
         tid = self._current_target_id()
-        if tid == '__global__':
-            return game_dict
+        if self._is_global_target(tid):
+            gdict, _saver, _gname = self._get_global_dict_and_saver(tid)
+            return gdict
         pack = pack_manager.get_pack(tid)
         return pack.terms if pack is not None else {}
 
@@ -734,11 +782,12 @@ class GameDictDialog(QWidget):
             return
         src = self.terms_table.item(row, 0).text()
         tid = self._current_target_id()
-        if tid == '__global__':
-            if src in game_dict:
-                del game_dict[src]
-                save_game_dict(game_dict)
-                self.dict_changed.emit(game_dict)
+        if self._is_global_target(tid):
+            gdict, saver, _gname = self._get_global_dict_and_saver(tid)
+            if src in gdict:
+                del gdict[src]
+                saver(gdict)
+                self.dict_changed.emit(gdict)
         else:
             pack = pack_manager.get_pack(tid)
             if pack is not None and pack.remove_term(src):
@@ -758,12 +807,13 @@ class GameDictDialog(QWidget):
         tid = self._current_target_id()
         old_src = self._editing_term_src
 
-        if tid == '__global__':
-            if old_src is not None and old_src != src and old_src in game_dict:
-                del game_dict[old_src]
-            game_dict[src] = zh
-            save_game_dict(game_dict)
-            self.dict_changed.emit(game_dict)
+        if self._is_global_target(tid):
+            gdict, saver, _gname = self._get_global_dict_and_saver(tid)
+            if old_src is not None and old_src != src and old_src in gdict:
+                del gdict[old_src]
+            gdict[src] = zh
+            saver(gdict)
+            self.dict_changed.emit(gdict)
         else:
             pack = pack_manager.get_pack(tid)
             if pack is not None:
@@ -796,7 +846,7 @@ class GameDictDialog(QWidget):
 
     def _rebuild_entry_filter_options(self):
         tid = self._current_target_id()
-        pack = None if tid == '__global__' else pack_manager.get_pack(tid)
+        pack = None if self._is_global_target(tid) else pack_manager.get_pack(tid)
         entries = pack.entries if pack is not None else []
         prev_key = self.entry_cat_filter.currentData() or 'all'
 
@@ -835,7 +885,7 @@ class GameDictDialog(QWidget):
 
     def _refresh_entries_table(self):
         tid = self._current_target_id()
-        is_global = (tid == '__global__')
+        is_global = self._is_global_target(tid)
         pack = None if is_global else pack_manager.get_pack(tid)
 
         self.btn_edit_entry.setEnabled(not is_global)
@@ -955,7 +1005,7 @@ class GameDictDialog(QWidget):
 
     def _edit_selected_entry(self):
         tid = self._current_target_id()
-        if tid == '__global__':
+        if self._is_global_target(tid):
             return
         orig_idx = self._get_selected_entry_index()
         if orig_idx is None:
@@ -989,7 +1039,7 @@ class GameDictDialog(QWidget):
 
     def _delete_selected_entry(self):
         tid = self._current_target_id()
-        if tid == '__global__':
+        if self._is_global_target(tid):
             return
         orig_idx = self._get_selected_entry_index()
         if orig_idx is None:
@@ -1003,7 +1053,7 @@ class GameDictDialog(QWidget):
 
     def _add_entry(self):
         tid = self._current_target_id()
-        if tid == '__global__':
+        if self._is_global_target(tid):
             show_foxo_message_box(self, QMessageBox.Warning, tr('提示'), tr('请先在顶部下拉框选择一个游戏词库包（如 蓝色星原：旅谣）'))
             return
         src = self.entry_src_input.toPlainText().strip()
@@ -1040,7 +1090,7 @@ class GameDictDialog(QWidget):
 
     def _rebuild_ref_filter_options(self):
         tid = self._current_target_id()
-        refs = pack_manager.load_references(tid) if tid != '__global__' else {'items': []}
+        refs = pack_manager.load_references(tid) if not self._is_global_target(tid) else {'items': []}
         items = refs.get('items', [])
         prev_key = self.ref_cat_filter.currentData() or 'all'
 
@@ -1089,7 +1139,7 @@ class GameDictDialog(QWidget):
 
     def _refresh_ref_table(self):
         tid = self._current_target_id()
-        if tid == '__global__':
+        if self._is_global_target(tid):
             self._filtered_refs = []
             self.ref_table.setRowCount(0)
             self.btn_ref_show_all.setVisible(False)
@@ -1242,7 +1292,7 @@ class GameDictDialog(QWidget):
 
     def _import_csv(self):
         tid = self._current_target_id()
-        if tid == '__global__':
+        if self._is_global_target(tid):
             show_foxo_message_box(self, QMessageBox.Warning, tr('提示'), tr('请先选择一个游戏词库包再批量导入词条'))
             return
         path, _ = QFileDialog.getOpenFileName(

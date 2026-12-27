@@ -6,7 +6,7 @@ import math
 import queue
 import threading
 import numpy as np
-from concurrent.futures import as_completed, TimeoutError as FuturesTimeoutError
+from concurrent.futures import ThreadPoolExecutor, as_completed, TimeoutError as FuturesTimeoutError
 
 from PySide6.QtCore import QThread, Signal
 
@@ -191,6 +191,20 @@ except ImportError:
         return None
 
 _ocr_lock = threading.RLock()
+_ocr_gen_lock = threading.Lock()
+_ocr_generation = 0
+_ocr_loaded_generation = -1
+_retention_pool_lock = threading.Lock()
+_retention_pool = None
+
+
+def _get_retention_pool():
+    """专用单线程留存复核池，避免高并发 AI 翻译占满共享线程池导致切页复核饥饿"""
+    global _retention_pool
+    with _retention_pool_lock:
+        if _retention_pool is None or getattr(_retention_pool, '_shutdown', False):
+            _retention_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix='winrt-retain')
+        return _retention_pool
 
 
 _DML_REC_NARROW_BUCKETS = (320, 512, 640)
@@ -795,23 +809,25 @@ def get_active_jp_rec_kind() -> str:
 
 def _trip_v6_fp16_fallback(reason: str = ''):
     global _v6_fp16_runtime_disabled
-    with _ocr_lock:
+    with _ocr_gen_lock:
         _v6_fp16_runtime_disabled = True
-        if reason:
-            print(f'[OCR] PP-OCRv6 FP16 运行时熔断回退至 PP-OCRv5 mobile: {reason}')
-        reset_ocr_engine(clear_v6_fp16_fallback=False)
+    if reason:
+        print(f'[OCR] PP-OCRv6 FP16 运行时熔断回退至 PP-OCRv5 mobile: {reason}')
+    reset_ocr_engine(clear_v6_fp16_fallback=False)
 
 
-def reset_ocr_engine(clear_v6_fp16_fallback=True):
-    """释放当前缓存的 RapidOCR 实例，使其按最新显卡/模型配置重建"""
-    global _bundled_v4_models_cache, _ocr_probe_key, _v6_fp16_runtime_disabled
-    with _ocr_lock:
-        _state.ocr_model = None
-        _state.ocr_model_sig = None
+def reset_ocr_engine(clear_v6_fp16_fallback=True, clear_digests=False):
+    """非阻塞标记当前 RapidOCR 会话失效，下次 _get_ocr() 自动按最新配置重建（绝不阻塞 GUI 主线程）"""
+    global _bundled_v4_models_cache, _ocr_probe_key, _v6_fp16_runtime_disabled, _ocr_generation
+    with _ocr_gen_lock:
+        _ocr_generation += 1
         _bundled_v4_models_cache = None
         _ocr_probe_key = None
         if clear_v6_fp16_fallback:
             _v6_fp16_runtime_disabled = False
+    try:
+        invalidate_ocr_model_cache(clear_digests=clear_digests)
+    except TypeError:
         invalidate_ocr_model_cache()
 
 
@@ -858,9 +874,17 @@ def get_active_en_rec_kind() -> str:
 
 
 def _get_ocr():
-    global _ocr_probe_key, _v6_fp16_runtime_disabled
+    global _ocr_probe_key, _v6_fp16_runtime_disabled, _ocr_loaded_generation
     with _ocr_lock:
         _ensure_ort_patched()
+        with _ocr_gen_lock:
+            cur_gen = _ocr_generation
+            v6_disabled = _v6_fp16_runtime_disabled
+            if _ocr_loaded_generation != cur_gen:
+                _state.ocr_model = None
+                _state.ocr_model_sig = None
+                _ocr_probe_key = None
+                _ocr_loaded_generation = cur_gen
         raw_src = str(config.get('src_lang', 'ja') or 'ja').strip().lower()
         eff_src = raw_src if raw_src in ('ja', 'ko', 'en') else 'ja'
         use_dml = bool(config.get('use_directml', True)) and is_directml_available()
@@ -896,7 +920,7 @@ def _get_ocr():
             use_jp = bool(config.get('ocr_rapid_jp_model', True)) or (not has_v4_default)
             # 可选识别器可能随源语言、模型选择、DirectML 状态或校验结果改变。
             sel_key = config.get('ocr_jp_ui_model', 'default')
-            if use_jp and not (sel_key == 'default' and _v6_fp16_runtime_disabled):
+            if use_jp and not (sel_key == 'default' and v6_disabled):
                 try:
                     ui_rec = get_jp_ui_model_path(use_dml=use_dml)
                 except TypeError:
@@ -1019,35 +1043,49 @@ def warmup_ocr_engine(progress_cb=None):
     dummy = np.zeros((h_target, w_target, 3), dtype=np.uint8)
     ocr_kwargs = _ocr_kwargs('fullscreen')
 
-    with _ocr_lock:
-        for _attempt in range(2):
-            _emit_progress(0, 'load')
-            ocr = _get_ocr()
-            is_v6_fp16 = bool(getattr(ocr, '_foxo_is_v6_fp16', False))
-            try:
+    bucket_specs = (
+        [(_DML_REC_NARROW_BATCH, bw) for bw in _DML_REC_NARROW_BUCKETS]
+        + [(_DML_REC_WIDE_BATCH, bw) for bw in _DML_REC_WIDE_BUCKETS]
+    )
+
+    for _attempt in range(2):
+        _emit_progress(0, 'load')
+        is_v6_fp16 = False
+        try:
+            with _ocr_lock:
+                with _ocr_gen_lock:
+                    start_gen = _ocr_generation
+                ocr = _get_ocr()
+                is_v6_fp16 = bool(getattr(ocr, '_foxo_is_v6_fp16', False))
                 ocr(dummy, use_cls=False, **ocr_kwargs)
                 rec_sess = getattr(getattr(ocr, 'text_rec', None), 'session', None)
-                if use_dml and rec_sess is not None and getattr(rec_sess, 'active_provider', '') == 'DmlExecutionProvider':
-                    step = 0
-                    for bw in _DML_REC_NARROW_BUCKETS:
-                        out = rec_sess(np.zeros((_DML_REC_NARROW_BATCH, 3, 48, bw), dtype=np.float32))
+                dml_rec_ready = bool(
+                    use_dml
+                    and rec_sess is not None
+                    and getattr(rec_sess, 'active_provider', '') == 'DmlExecutionProvider'
+                )
+
+            if dml_rec_ready:
+                # 逐桶获取与释放 _ocr_lock，避免长时编译锁死前台翻译帧；配置切换时立即提前终止
+                for step_idx, (batch_n, bw) in enumerate(bucket_specs, start=1):
+                    with _ocr_gen_lock:
+                        if _ocr_generation != start_gen:
+                            return False
+                    with _ocr_lock:
+                        with _ocr_gen_lock:
+                            if _ocr_generation != start_gen:
+                                return False
+                        out = rec_sess(np.zeros((batch_n, 3, 48, bw), dtype=np.float32))
                         if is_v6_fp16 and out and isinstance(out[0], np.ndarray) and not np.isfinite(out[0]).all():
                             raise _V6Fp16NonFiniteError(f'non-finite warmup output at bucket {bw}')
-                        step += 1
-                        _emit_progress(step, f'bucket_{bw}')
-                    for bw in _DML_REC_WIDE_BUCKETS:
-                        out = rec_sess(np.zeros((_DML_REC_WIDE_BATCH, 3, 48, bw), dtype=np.float32))
-                        if is_v6_fp16 and out and isinstance(out[0], np.ndarray) and not np.isfinite(out[0]).all():
-                            raise _V6Fp16NonFiniteError(f'non-finite warmup output at bucket {bw}')
-                        step += 1
-                        _emit_progress(step, f'bucket_{bw}')
-                _emit_progress(total_steps, 'done')
-                return True
-            except _V6Fp16NonFiniteError as exc:
-                if _attempt == 0 and is_v6_fp16:
-                    _trip_v6_fp16_fallback(str(exc))
-                    continue
-                raise
+                    _emit_progress(step_idx, f'bucket_{bw}')
+            _emit_progress(total_steps, 'done')
+            return True
+        except _V6Fp16NonFiniteError as exc:
+            if _attempt == 0 and is_v6_fp16:
+                _trip_v6_fp16_fallback(str(exc))
+                continue
+            raise
     return True
 
 
@@ -1394,6 +1432,8 @@ def _expand_rapidocr_boxes_with_split(ocr_model, crop_img_src, dt_boxes_src, rec
                     else:
                         rebuilt.append(item)
                 final_items = rebuilt
+        except _V6Fp16NonFiniteError:
+            raise
         except Exception:
             pass
 
@@ -2595,7 +2635,7 @@ class TranslationWorker(QThread):
                 batch_limit = max(4, min(24, int(config.get('ai_batch_max_items', 12))))
                 turbo_mode = bool(config.get('ai_turbo_concurrency', True))
                 turbo_chunk_size = max(1, min(12, int(config.get('ai_turbo_chunk_size', 6))))
-                max_concurrency = max(2, min(32, int(config.get('ai_max_concurrency', 8))))
+                max_concurrency = max(1, min(32, int(config.get('ai_max_concurrency', 8))))
                 latest_lat = get_last_ai_latency()
                 last_ttft_ms = latest_lat.get('ttft_ms') if latest_lat.get('model') == model else None
                 eff_turbo, eff_chunk_size, eff_long_len, eff_max_conc = resolve_ai_chunk_strategy(
@@ -2607,6 +2647,7 @@ class TranslationWorker(QThread):
                     max_concurrency=max_concurrency,
                     last_ttft_ms=last_ttft_ms,
                 )
+                eff_max_conc = max(1, int(eff_max_conc))
                 chunks = plan_ai_chunks(
                     unique_missed_texts,
                     turbo_mode=eff_turbo,
@@ -2647,7 +2688,7 @@ class TranslationWorker(QThread):
                 can_winrt_retain = bool(
                     used_winrt or (_HAS_WINRT_OCR and _winrt_ocr is not None and _winrt_ocr.has_language(self.src_lang))
                 )
-                deadline = time.time() + 45.0
+                deadline = time.time() + (90.0 if is_local else 45.0)
                 last_watch_ts = time.monotonic()
                 first_err = ''
                 any_succeeded = False
@@ -2764,7 +2805,7 @@ class TranslationWorker(QThread):
                                     min_retention = 0.45 if len(texts_only) <= 3 else 0.55
                                     retention_hash_candidate = cur_h
                                     retention_dist = dist
-                                    retention_fut = get_translate_pool().submit(
+                                    retention_fut = _get_retention_pool().submit(
                                         _check_text_retention_winrt,
                                         check_img, texts_only, self.src_lang, self.dest_lang,
                                         orig_boxes=[b for b, _ in to_translate],

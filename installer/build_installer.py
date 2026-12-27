@@ -32,6 +32,12 @@ _BANNED_REL_PATTERNS = (
     '.log',
     'logs/',
     '.env',
+    '.pack_store',
+    'agents.md',
+    'memory.md',
+    'azur_promilia_kr.json',
+    'pp-ocrv6_medium_rec_ja_ui.onnx',
+    'pp-ocrv5_server_rec_ja_ui.onnx',
     'opencv_videoio_ffmpeg',
     'opengl32sw.dll',
 )
