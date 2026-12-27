@@ -901,6 +901,8 @@
       <div class="provider-tabs" role="tablist" aria-label="桌面版 AI 服务商教程切换">
         <button class="provider-tab active" type="button" role="tab" aria-selected="true" data-provider-tab="deepseek">方案 A：DeepSeek 官方 API</button>
         <button class="provider-tab" type="button" role="tab" aria-selected="false" data-provider-tab="qwen">方案 B：阿里云百炼 Qwen</button>
+        <button class="provider-tab" type="button" role="tab" aria-selected="false" data-provider-tab="ollama">方案 C：本地 Ollama</button>
+        <button class="provider-tab" type="button" role="tab" aria-selected="false" data-provider-tab="lmstudio">方案 D：本地 LM Studio</button>
       </div>
 
       <div class="provider-panel active" role="tabpanel" data-provider-panel="deepseek">
@@ -999,7 +1001,82 @@
           <li class="step-item">
             <span class="step-num">5</span>
             <div class="step-body">
-              <strong>切换回网络翻译开始游玩：</strong>回到顶部 <strong>主页</strong> 选项卡，确认右上角为 <strong>网络翻译</strong>，选择识别区域后点击 <strong>开始翻译</strong>（或直接按 <kbd>F6</kbd>）。（软件同样内置豆包、本地 Ollama 等预设，填法相同。）
+              <strong>切换回网络翻译开始游玩：</strong>回到顶部 <strong>主页</strong> 选项卡，确认右上角为 <strong>网络翻译</strong>，选择识别区域后点击 <strong>开始翻译</strong>（或直接按 <kbd>F6</kbd>）。（如需使用本地离线模型，可直接切换到上方「方案 C：本地 Ollama」或「方案 D：本地 LM Studio」。）
+            </div>
+          </li>
+        </ol>
+      </div>
+
+      <div class="provider-panel" id="local-ollama" role="tabpanel" data-provider-panel="ollama">
+        <div class="callout">
+          <div class="callout-title">如何选择适合自己的本地模型？</div>
+          <p><strong>具体选用哪款模型与量化大小，请根据自己电脑的显卡显存、系统内存以及主要游玩语言（日语 / 韩语 / 英语）自行询问 AI</strong>（例如直接告诉 AI 你的显卡型号、显存容量与游戏翻译场景，让 AI 结合最新开源模型生态给出适合的模型名称和拉取命令）。本教程不固定绑定任何具体模型。</p>
+        </div>
+        <ol class="steps-list">
+          <li class="step-item">
+            <span class="step-num">1</span>
+            <div class="step-body">
+              <strong>下载安装并运行 Ollama：</strong>前往 <a href="https://ollama.com/download" target="_blank" rel="noopener">Ollama 官网下载页面</a> 安装客户端；安装完成后保持 Ollama 在系统托盘运行（默认监听本机端口 <code>11434</code>）。
+            </div>
+          </li>
+          <li class="step-item">
+            <span class="step-num">2</span>
+            <div class="step-body">
+              <strong>自行向 AI 咨询并下载模型：</strong>向你常用的 AI 说明电脑显存/内存和需要翻译的游戏语言，获取合适的模型名称后，在终端执行对应的拉取命令（或通过 Ollama 客户端下载）：
+              <div class="copy-box">
+                <div class="copy-row">
+                  <div class="copy-meta">
+                    <span class="copy-label">通用拉取命令格式</span>
+                    <code class="copy-value" id="val-ollama-pull">ollama pull &lt;模型名&gt;</code>
+                  </div>
+                  <button class="copy-btn" type="button" data-copy-target="val-ollama-pull">复制</button>
+                </div>
+              </div>
+            </div>
+          </li>
+          <li class="step-item">
+            <span class="step-num">3</span>
+            <div class="step-body">
+              <strong>在 Foxo 中一键自动检测：</strong>打开 Foxo <strong>设置 -> 翻译源</strong>，将顶部三模式切换器点选为 <strong>本地 Ollama</strong>。软件会自动检测本机运行状态与已下载/已加载模型列表，并自动选用可用模型；<strong>无需手动填写接口地址或 API Key</strong>，且本地推理请求会自动绕过系统代理。
+            </div>
+          </li>
+          <li class="step-item">
+            <span class="step-num">4</span>
+            <div class="step-body">
+              <strong>测试连通并开始游玩：</strong>点击页面底部的 <strong>测试日译中效果</strong> 确认本地输出正常与首字速度后，回到主页即可直接开始翻译。
+            </div>
+          </li>
+        </ol>
+      </div>
+
+      <div class="provider-panel" id="local-lmstudio" role="tabpanel" data-provider-panel="lmstudio">
+        <div class="callout">
+          <div class="callout-title">如何选择适合自己的本地模型？</div>
+          <p><strong>具体选择哪款本地模型与量化版本，请结合自身显卡显存、系统内存与目标游玩语言自行询问 AI</strong>（例如告知 AI 你的显存大小、希望偏重速度还是译文润色，让 AI 帮你挑选合适的 GGUF / MLX 模型与量化档位）。本教程不固定绑定任何具体模型。</p>
+        </div>
+        <ol class="steps-list">
+          <li class="step-item">
+            <span class="step-num">1</span>
+            <div class="step-body">
+              <strong>下载并安装 LM Studio：</strong>前往 <a href="https://lmstudio.ai/" target="_blank" rel="noopener">LM Studio 官网</a> 下载安装桌面端并启动。
+            </div>
+          </li>
+          <li class="step-item">
+            <span class="step-num">2</span>
+            <div class="step-body">
+              <strong>选择、下载并加载模型：</strong>根据自行向 AI 咨询得到的建议，在 LM Studio 内搜索并下载对应模型与量化版本，随后点击顶部或模型栏将其 <strong>加载（Load）</strong> 到显存或内存中。
+            </div>
+          </li>
+          <li class="step-item">
+            <span class="step-num">3</span>
+            <div class="step-body">
+              <strong>开启本地服务器：</strong>切换到 LM Studio 左侧的 <strong>Developer（本地服务器）</strong> 页面，点击 <strong>Start Server</strong> 启动本地 OpenAI 兼容服务（默认监听本机端口 <code>1234</code>）。
+            </div>
+          </li>
+          <li class="step-item">
+            <span class="step-num">4</span>
+            <div class="step-body">
+              <strong>返回 Foxo 自动检测并测试：</strong>打开 Foxo <strong>设置 -> 翻译源</strong>，将顶部三模式切换器点选为 <strong>本地 LM Studio</strong>，软件会自动检测本地服务器与已加载模型（<strong>无需填写接口地址或 API Key</strong>，自动绕过系统代理）。点击底部 <strong>测试日译中效果</strong> 确认连通即可开始翻译。
             </div>
           </li>
         </ol>
@@ -1537,8 +1614,47 @@
         var clean = hash.replace(/^#/, '');
         if (!clean || clean === 'top') return '';
         if (clean === 'mobile' || clean === 'android' || clean.indexOf('m-') === 0) return 'mobile';
-        if (clean === 'desktop' || clean === 'install' || clean === 'offline' || clean === 'api' || clean === 'packs' || clean === 'chat' || clean === 'tips') return 'desktop';
+        if (clean === 'desktop' || clean === 'install' || clean === 'offline' || clean === 'api' || clean === 'packs' || clean === 'chat' || clean === 'tips' || clean === 'local-ollama' || clean === 'local-lmstudio') return 'desktop';
         return '';
+      }
+
+      function activateProviderTab(group, name) {
+        if (!group || !name) return false;
+        var tabButtons = group.querySelectorAll('[data-provider-tab]');
+        var tabPanels = group.querySelectorAll('[data-provider-panel]');
+        var found = false;
+        for (var k = 0; k < tabButtons.length; k++) {
+          var isTarget = tabButtons[k].getAttribute('data-provider-tab') === name;
+          if (isTarget) found = true;
+          tabButtons[k].classList.toggle('active', isTarget);
+          tabButtons[k].setAttribute('aria-selected', isTarget ? 'true' : 'false');
+        }
+        if (!found) return false;
+        for (var m = 0; m < tabPanels.length; m++) {
+          var match = tabPanels[m].getAttribute('data-provider-panel') === name;
+          tabPanels[m].classList.toggle('active', match);
+        }
+        return true;
+      }
+
+      function applyLocalProviderHash(hash, shouldScroll) {
+        var clean = (hash || '').replace(/^#/, '');
+        var tabName = clean === 'local-ollama' ? 'ollama' : (clean === 'local-lmstudio' ? 'lmstudio' : '');
+        if (!tabName) return false;
+        var apiSec = document.getElementById('api');
+        var group = apiSec ? apiSec.querySelector('.provider-tab-group') : null;
+        if (group) {
+          activateProviderTab(group, tabName);
+        }
+        if (shouldScroll) {
+          var targetEl = apiSec || document.getElementById(clean);
+          if (targetEl && targetEl.scrollIntoView) {
+            setTimeout(function () {
+              targetEl.scrollIntoView({ behavior: 'smooth' });
+            }, 30);
+          }
+        }
+        return true;
       }
 
       function switchPlatform(target, options) {
@@ -1595,6 +1711,7 @@
         initialPlatform = 'mobile';
       }
       switchPlatform(initialPlatform || 'desktop', { persist: false, clearHash: false, scrollTop: false });
+      applyLocalProviderHash(window.location.hash, true);
 
       for (var p = 0; p < platformButtons.length; p++) {
         platformButtons[p].addEventListener('click', function () {
@@ -1607,6 +1724,9 @@
         var fromHash = detectPlatformByHash(window.location.hash);
         if (fromHash) {
           switchPlatform(fromHash, { persist: true, clearHash: false, scrollTop: false });
+          if (applyLocalProviderHash(window.location.hash, true)) {
+            return;
+          }
           var hashId = window.location.hash.replace(/^#/, '');
           var targetEl = hashId ? document.getElementById(hashId) : null;
           if (targetEl && targetEl.scrollIntoView) {
@@ -1619,19 +1739,10 @@
       for (var g = 0; g < tabGroups.length; g++) {
         (function (group) {
           var tabButtons = group.querySelectorAll('[data-provider-tab]');
-          var tabPanels = group.querySelectorAll('[data-provider-panel]');
           for (var j = 0; j < tabButtons.length; j++) {
             tabButtons[j].addEventListener('click', function () {
               var name = this.getAttribute('data-provider-tab');
-              for (var k = 0; k < tabButtons.length; k++) {
-                var isTarget = tabButtons[k].getAttribute('data-provider-tab') === name;
-                tabButtons[k].classList.toggle('active', isTarget);
-                tabButtons[k].setAttribute('aria-selected', isTarget ? 'true' : 'false');
-              }
-              for (var m = 0; m < tabPanels.length; m++) {
-                var match = tabPanels[m].getAttribute('data-provider-panel') === name;
-                tabPanels[m].classList.toggle('active', match);
-              }
+              activateProviderTab(group, name);
             });
           }
         })(tabGroups[g]);

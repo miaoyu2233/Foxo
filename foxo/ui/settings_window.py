@@ -30,7 +30,7 @@ from foxo import __version__
 from foxo.config import (
     config, save_config, DEFAULT_CONFIG, DEFAULT_HOTKEYS, AI_PRESETS,
     AI_PRESET_CONSOLE_URLS, get_ai_preset_console_url,
-    LOCAL_AI_BACKENDS, PROJECT_ROOT,
+    LOCAL_AI_BACKENDS, get_local_ai_tutorial_url, PROJECT_ROOT,
     AUTHOR_NAME, AUTHOR_BILIBILI_URL, IS_FROZEN, APP_DIR, LOGS_DIR,
 )
 from foxo.i18n import tr
@@ -1895,6 +1895,7 @@ class SettingsPanel(QFrame):
         self._local_status_lbl = None
         self._local_detect_btn = None
         self._local_site_btn = None
+        self._local_tutorial_btn = None
         self._local_model_combo = None
         self._local_endpoint_lbl = None
         self._retiring_threads = set()
@@ -1931,6 +1932,7 @@ class SettingsPanel(QFrame):
         self._local_status_lbl = None
         self._local_detect_btn = None
         self._local_site_btn = None
+        self._local_tutorial_btn = None
         self._local_model_combo = None
         self._local_endpoint_lbl = None
         self._about_widgets = {}
@@ -2312,6 +2314,7 @@ class SettingsPanel(QFrame):
         self._local_status_lbl = None
         self._local_detect_btn = None
         self._local_site_btn = None
+        self._local_tutorial_btn = None
         self._local_model_combo = None
         self._local_endpoint_lbl = None
         self._about_widgets = {}
@@ -2804,7 +2807,23 @@ class SettingsPanel(QFrame):
         cached = self._local_detect_results.get(backend)
         display_url = str((cached or {}).get('base_url') or (config.get('ai') or {}).get('base_url') or default_url).strip()
 
-        self.api_layout.addWidget(SectionDivider(tr('本地 {name} 自动检测', name=bname)))
+        tutorial_url = get_local_ai_tutorial_url(backend)
+        tutorial_btn = AnimatedSecondaryButton(tr('本地部署教程'), variant='outline', radius=8)
+        tutorial_btn.setFont(ui_font(8.8, QFont.Bold))
+        tutorial_btn.setFixedHeight(28)
+        tutorial_btn.setMinimumWidth(tutorial_btn.sizeHint().width())
+        tutorial_btn.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
+        tutorial_btn.clicked.connect(
+            lambda _checked=False, u=tutorial_url: (
+                QDesktopServices.openUrl(QUrl(u)) if str(u or '').startswith('https://') else None
+            )
+        )
+        tutorial_btn.setVisible(bool(tutorial_url and tutorial_url.startswith('https://')))
+        self._local_tutorial_btn = tutorial_btn
+
+        self.api_layout.addWidget(
+            SectionDivider(tr('本地 {name} 自动检测', name=bname), right_widgets=[tutorial_btn])
+        )
 
         card = QFrame()
         card.setObjectName('localAiCard')
@@ -2977,6 +2996,7 @@ class SettingsPanel(QFrame):
         self._local_status_lbl = None
         self._local_detect_btn = None
         self._local_site_btn = None
+        self._local_tutorial_btn = None
         self._local_model_combo = None
         self._local_endpoint_lbl = None
         self._clear_layout(self.api_layout)

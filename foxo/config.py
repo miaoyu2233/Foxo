@@ -153,6 +153,19 @@ LOCAL_AI_BACKENDS = {
     'lmstudio': 'http://127.0.0.1:1234/v1',
 }
 
+TUTORIAL_WEB_BASE = 'https://miaoyu2233.github.io/Foxo/'
+LOCAL_AI_TUTORIAL_URLS = {
+    'ollama': f'{TUTORIAL_WEB_BASE}?platform=desktop#local-ollama',
+    'lmstudio': f'{TUTORIAL_WEB_BASE}?platform=desktop#local-lmstudio',
+}
+
+
+def get_local_ai_tutorial_url(backend: str) -> str:
+    """返回本地 Ollama / LM Studio 部署教程直达链接（仅返回严格校验的 https:// 链接）"""
+    key = str(backend or '').strip().lower()
+    url = str(LOCAL_AI_TUTORIAL_URLS.get(key) or '').strip()
+    return url if url.startswith('https://') else ''
+
 
 def get_ai_preset_console_url(preset_name: str = '', base_url: str = '') -> str:
     """根据预设名或接口地址解析对应的官方 API 密钥/下载页面（仅返回严格校验的 https:// 链接）"""

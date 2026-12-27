@@ -50,6 +50,16 @@ class TestLocalAiUrlAndConfig(unittest.TestCase):
         self.assertEqual(preset_map['本地 LM Studio'][0], 'http://127.0.0.1:1234/v1')
         self.assertEqual(config_mod.LOCAL_AI_BACKENDS['ollama'], 'http://127.0.0.1:11434/v1')
         self.assertEqual(config_mod.LOCAL_AI_BACKENDS['lmstudio'], 'http://127.0.0.1:1234/v1')
+        self.assertEqual(
+            config_mod.get_local_ai_tutorial_url('ollama'),
+            'https://miaoyu2233.github.io/Foxo/?platform=desktop#local-ollama',
+        )
+        self.assertEqual(
+            config_mod.get_local_ai_tutorial_url('lmstudio'),
+            'https://miaoyu2233.github.io/Foxo/?platform=desktop#local-lmstudio',
+        )
+        self.assertEqual(config_mod.get_local_ai_tutorial_url('unknown'), '')
+        self.assertEqual(config_mod.get_local_ai_tutorial_url(''), '')
         self.assertEqual(config_mod.DEFAULT_CONFIG['ai_mode'], 'cloud')
         self.assertEqual(config_mod.DEFAULT_CONFIG['ai_cloud_profile'], {})
 

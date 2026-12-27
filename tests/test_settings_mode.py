@@ -1229,6 +1229,7 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
             with patch('foxo.config.save_config'), \
                  patch('foxo.ui.settings_window.save_config'), \
                  patch('foxo.ui.settings_window.detect_local_ai_service', side_effect=_fake_detect) as mock_detect, \
+                 patch('foxo.ui.settings_window.QDesktopServices.openUrl') as mock_open_url, \
                  patch('foxo.ui.settings_window.GlobalHotkeyManager.register_defaults'), \
                  patch('foxo.ui.settings_window.SettingsWindow._preload_ocr'), \
                  patch('foxo.ui.settings_window.QSystemTrayIcon.show'), \
@@ -1272,6 +1273,19 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
                 self.assertIn('qwen2.5:7b', sp._local_status_lbl.text())
                 self.assertIn('http://127.0.0.1:11434/v1', sp._local_endpoint_lbl.text())
 
+                # 验证本地 Ollama「本地部署教程」按钮可见、不裁切并跳转对应教程锚点
+                from PySide6.QtCore import QUrl
+                tut_btn = sp._local_tutorial_btn
+                self.assertIsNotNone(tut_btn)
+                self.assertFalse(tut_btn.isHidden())
+                self.assertEqual(tut_btn.text(), '本地部署教程')
+                self.assertGreaterEqual(tut_btn.width(), tut_btn.fontMetrics().horizontalAdvance(tut_btn.text()) + 12)
+                mock_open_url.reset_mock()
+                tut_btn.click()
+                mock_open_url.assert_called_once_with(
+                    QUrl('https://miaoyu2233.github.io/Foxo/?platform=desktop#local-ollama')
+                )
+
                 # 手动切换下拉框到第二个模型：立即写入原始 model ID
                 sp._local_model_combo.setCurrentIndex(1)
                 self.app.processEvents()
@@ -1298,6 +1312,21 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
                 self.assertEqual(config['ai']['model'], 'qwen2.5-7b-instruct')
                 self.assertEqual(sp._local_model_combo.itemData(0), 'qwen2.5-7b-instruct')
                 self.assertEqual(sp._local_model_combo.itemText(0), tr('{model}（已加载）', model='qwen2.5-7b-instruct'))
+
+                # 验证本地 LM Studio「本地部署教程」按钮可见、不裁切并跳转对应教程锚点
+                tut_btn_lm = sp._local_tutorial_btn
+                self.assertIsNotNone(tut_btn_lm)
+                self.assertFalse(tut_btn_lm.isHidden())
+                self.assertEqual(tut_btn_lm.text(), '本地部署教程')
+                self.assertGreaterEqual(
+                    tut_btn_lm.width(),
+                    tut_btn_lm.fontMetrics().horizontalAdvance(tut_btn_lm.text()) + 12,
+                )
+                mock_open_url.reset_mock()
+                tut_btn_lm.click()
+                mock_open_url.assert_called_once_with(
+                    QUrl('https://miaoyu2233.github.io/Foxo/?platform=desktop#local-lmstudio')
+                )
 
                 # 服务未启动时清晰提示且禁用下拉框
                 detect_state['lmstudio'] = lmstudio_down
