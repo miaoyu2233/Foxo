@@ -10,6 +10,8 @@ class FoxoConfigTest {
     @Test
     fun defaultPerformanceTierIsHighAndMatchesPcIntervals() {
         val defaults = FoxoSettings()
+        assertEquals("ja", defaults.srcLang)
+        assertEquals("zh-CN", defaults.destLang)
         assertEquals(PerformanceTier.HIGH, defaults.performanceTier)
         assertEquals(150L, defaults.performanceTier.fullscreenIntervalMs)
         assertEquals(100L, defaults.performanceTier.regionIntervalMs)

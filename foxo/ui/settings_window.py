@@ -3307,7 +3307,9 @@ class SettingsPanel(QFrame):
             font_size=8.8,
             radius=8.5,
         )
-        self._pack_src_lang_seg.setFixedWidth(164)
+        self._pack_src_lang_seg.setFixedWidth(
+            self._pack_src_lang_seg.recommended_width(min_width=164, cell_hpad=10)
+        )
         self._pack_src_lang_seg.changed.connect(self._on_pack_src_lang_changed)
         src_lang_hint = QLabel(tr('决定词库原文语言与提示词模板'))
         src_lang_hint.setFont(ui_font(8.6, QFont.Medium))
@@ -8501,34 +8503,16 @@ class SettingsWindow(QWidget):
             font_size=8.8,
             radius=8.5,
         )
-        self.src_lang_seg.setFixedWidth(164)
+        seg_w = max(
+            164,
+            self.trans_mode_seg.recommended_width(min_width=164, cell_hpad=12),
+            self.src_lang_seg.recommended_width(min_width=164, cell_hpad=10),
+        )
+        self.trans_mode_seg.setFixedWidth(seg_w)
+        self.src_lang_seg.setFixedWidth(seg_w)
         self.src_lang_seg.changed.connect(self._on_src_lang_changed)
         mc_lang_row.addWidget(self.src_lang_seg, 0, Qt.AlignVCenter)
         mc_lay.addLayout(mc_lang_row)
-
-        self._src_lang_tooltip = FoxoTooltipPopup(
-            title=tr('识别语言说明'),
-            items=[
-                (
-                    'ja',
-                    tr('日语 -> 简体中文'),
-                    tr('使用内置日文 OCR 与日语通用词典；仅匹配源语言为日语的游戏词库包，F10 剪贴板自动中译日。'),
-                ),
-                (
-                    'ko',
-                    tr('韩语 -> 简体中文'),
-                    tr('使用内置韩语 PP-OCRv5 模型与韩语通用词典，保留韩语词间空格；切换语言不会修改当前游戏词库或清除缓存，F10 剪贴板自动中译韩。'),
-                ),
-                (
-                    'en',
-                    tr('英语 -> 简体中文'),
-                    tr('复用内置 PP-OCRv5 轻量模型与英语通用词典，保留英文词间空格；切换语言不会修改当前游戏词库或清除缓存，F10 剪贴板自动中译英。'),
-                ),
-            ],
-            active_key=self._src_lang,
-            active_badge_text=tr('当前使用'),
-        )
-        attach_hover_tooltip(self.src_lang_seg, self._src_lang_tooltip, delay_ms=150)
 
         home_right_lay.addWidget(mode_card)
 
@@ -8807,8 +8791,6 @@ class SettingsWindow(QWidget):
             self._home_cascade.cancel()
         if hasattr(self, '_trans_mode_tooltip') and self._trans_mode_tooltip is not None:
             self._trans_mode_tooltip.hide_popup()
-        if hasattr(self, '_src_lang_tooltip') and self._src_lang_tooltip is not None:
-            self._src_lang_tooltip.hide_popup()
         self._syncing_page_stack = True
         try:
             if hasattr(self, '_top_tabs') and self._top_tabs is not None:
@@ -8866,8 +8848,6 @@ class SettingsWindow(QWidget):
         if hasattr(self, 'src_lang_seg') and self.src_lang_seg is not None:
             if self.src_lang_seg.current_key() != src_lang_key:
                 self.src_lang_seg.set_current(src_lang_key, animate=False)
-        if hasattr(self, '_src_lang_tooltip') and self._src_lang_tooltip is not None:
-            self._src_lang_tooltip.set_active_key(src_lang_key)
         self._refresh_top_src_lang_badge()
         self._update_trans_mode_desc()
         self._refresh_hotkey_hints()
@@ -8929,8 +8909,6 @@ class SettingsWindow(QWidget):
                 self.src_lang_seg.set_current(norm, animate=animate)
         config['src_lang'] = norm
         save_config(config)
-        if hasattr(self, '_src_lang_tooltip') and self._src_lang_tooltip is not None:
-            self._src_lang_tooltip.set_active_key(norm)
         self._refresh_top_src_lang_badge()
         if prev != norm:
             reset_ocr_engine()
@@ -10089,8 +10067,6 @@ class SettingsWindow(QWidget):
             self.settings_panel.cancel_hotkey_recording()
         if hasattr(self, '_trans_mode_tooltip') and self._trans_mode_tooltip is not None:
             self._trans_mode_tooltip.hide_popup()
-        if hasattr(self, '_src_lang_tooltip') and self._src_lang_tooltip is not None:
-            self._src_lang_tooltip.hide_popup()
         self.showMinimized()
         self._sync_tray_menu_state()
 
@@ -10099,8 +10075,6 @@ class SettingsWindow(QWidget):
             self.settings_panel.cancel_hotkey_recording()
         if hasattr(self, '_trans_mode_tooltip') and self._trans_mode_tooltip is not None:
             self._trans_mode_tooltip.hide_popup()
-        if hasattr(self, '_src_lang_tooltip') and self._src_lang_tooltip is not None:
-            self._src_lang_tooltip.hide_popup()
 
         def _after():
             self._sync_tray_menu_state()
@@ -10267,8 +10241,6 @@ class SettingsWindow(QWidget):
             self._tray_menu.close()
         if hasattr(self, '_trans_mode_tooltip') and self._trans_mode_tooltip is not None:
             self._trans_mode_tooltip.hide_popup()
-        if hasattr(self, '_src_lang_tooltip') and self._src_lang_tooltip is not None:
-            self._src_lang_tooltip.hide_popup()
             self._trans_mode_tooltip.close()
         if getattr(self, '_toast', None) is not None:
             self._toast.dismiss(animate=False)

@@ -856,7 +856,7 @@ private fun PackRowCard(
                     borderColor = FoxoColors.BorderCtrl,
                 )
                 FoxoBadgePill(
-                    text = "${pack.srcLang} -> ${pack.destLang}",
+                    text = formatPackLangPair(pack.srcLang, pack.destLang, strings),
                     bgColor = FoxoColors.SurfaceElevated,
                     textColor = FoxoColors.TextSecondary,
                     borderColor = FoxoColors.BorderLight,
@@ -1012,7 +1012,7 @@ private fun OnlinePackRowCard(
                 borderColor = FoxoColors.BorderCtrl,
             )
             FoxoBadgePill(
-                text = "${remote.srcLang} -> ${remote.destLang}",
+                text = formatPackLangPair(remote.srcLang, remote.destLang, strings),
                 bgColor = FoxoColors.SurfaceElevated,
                 textColor = FoxoColors.TextSecondary,
                 borderColor = FoxoColors.BorderLight,
@@ -1090,6 +1090,22 @@ private fun OnlinePackRowCard(
             }
         }
     }
+}
+
+private fun formatPackLangPair(srcLang: String, destLang: String, strings: FoxoStrings): String {
+    val srcLabel = when (srcLang.trim().lowercase()) {
+        "ko" -> strings.srcLangKo
+        "en" -> strings.srcLangEn
+        "ja" -> strings.srcLangJa
+        else -> srcLang.ifBlank { strings.srcLangJa }
+    }
+    val dstNorm = destLang.trim().lowercase()
+    val dstLabel = if (dstNorm.isEmpty() || dstNorm.startsWith("zh")) {
+        strings.destLangZh
+    } else {
+        destLang
+    }
+    return "$srcLabel -> $dstLabel"
 }
 
 @Composable

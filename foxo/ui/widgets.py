@@ -2281,6 +2281,15 @@ class AnimatedSegmentedControl(QWidget):
             return self._keys[self._current_idx]
         return ''
 
+    def recommended_width(self, min_width: int = 164, cell_hpad: int = 10) -> int:
+        """Compute minimum width so every segment label fits without clipping."""
+        from PySide6.QtGui import QFontMetrics
+        n = max(1, len(self._options))
+        fm = QFontMetrics(ui_font(self._font_size, QFont.Bold))
+        max_lbl = max((fm.horizontalAdvance(str(lbl or '')) for _, lbl in self._options), default=0)
+        needed = int(round(2.0 * self._pad + n * (max_lbl + max(4, int(cell_hpad)))))
+        return max(int(min_width), needed)
+
     def set_current(self, key: str, animate=True):
         if key not in self._keys:
             return
@@ -5932,7 +5941,7 @@ class _SrcLangDropdownPopup(QWidget):
 
     SHADOW_MARGIN = 8
     BORDER_RADIUS = 13
-    POPUP_WIDTH = 224
+    POPUP_WIDTH = 244
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -5979,11 +5988,21 @@ class _SrcLangDropdownPopup(QWidget):
 
         raw = str(active_lang or '').strip().lower()
         cur = raw if raw in ('ja', 'ko', 'en') else 'ja'
-        for code, title, sub in (
-            ('ja', tr('日语 JA'), tr('日语 -> 简体中文')),
-            ('ko', tr('韩语 KO'), tr('韩语 -> 简体中文')),
-            ('en', tr('英语 EN'), tr('英语 -> 简体中文')),
-        ):
+        items = (
+            ('ja', tr('日语'), tr('默认 · 日语 -> 简体中文')),
+            ('ko', tr('韩语'), tr('韩语 -> 简体中文')),
+            ('en', tr('英语'), tr('英语 -> 简体中文')),
+        )
+        from PySide6.QtGui import QFontMetrics
+        fm_title = QFontMetrics(ui_font(9.4, QFont.Bold))
+        fm_sub = QFontMetrics(ui_font(8.1, QFont.Medium))
+        max_text_w = max(
+            max(fm_title.horizontalAdvance(title), fm_sub.horizontalAdvance(sub))
+            for _code, title, sub in items
+        )
+        popup_w = max(self.POPUP_WIDTH, max_text_w + 68)
+        self.setFixedWidth(popup_w + self.SHADOW_MARGIN * 2)
+        for code, title, sub in items:
             row = _GamePackMenuRow(code, title, sub, selected=(code == cur), parent=self._list_container)
             row.clicked.connect(lambda _checked=False, target=code: self._on_pick(target))
             self._list_lay.addWidget(row)
@@ -6082,12 +6101,12 @@ class SrcLangDropdownButton(QAbstractButton):
     def refresh_text(self):
         from foxo.i18n import tr
         if self._lang == 'ko':
-            self._src_label = tr('韩语 KO')
+            self._src_label = tr('韩语')
         elif self._lang == 'en':
-            self._src_label = tr('英语 EN')
+            self._src_label = tr('英语')
         else:
-            self._src_label = tr('日语 JA')
-        self._dest_label = tr('简体中文 ZH')
+            self._src_label = tr('日语')
+        self._dest_label = tr('简体中文')
         self.setFixedWidth(self.sizeHint().width())
         self.updateGeometry()
         self.update()

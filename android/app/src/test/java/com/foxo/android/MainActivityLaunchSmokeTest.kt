@@ -66,7 +66,10 @@ class MainActivityLaunchSmokeTest {
         findFirstMatchingNode("全屏模式", "Fullscreen").performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        // Exercise HomeScreen source language switching (ja <-> ko <-> en)
+        // Exercise HomeScreen source language switching (ja <-> ko <-> en), ensuring no redundant JA/KO/EN/ZH/JP/KR/CN code labels
+        assertTrue(composeRule.onAllNodesWithText("日语 JA", substring = true).fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithText("CN", substring = false).fetchSemanticsNodes().isEmpty())
+        assertTrue(composeRule.onAllNodesWithText("JP", substring = false).fetchSemanticsNodes().isEmpty())
         findFirstMatchingNode("韩语", "Korean").performScrollTo().performClick()
         composeRule.waitForIdle()
         findFirstMatchingNode("英语", "English").performScrollTo().performClick()

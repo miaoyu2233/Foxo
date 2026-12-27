@@ -228,19 +228,15 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
             '日语',
             '韩语',
             '英语',
-            '韩语 KO',
-            '英语 EN',
+            '简体中文',
+            '默认 · 日语 -> 简体中文',
             '韩语游戏实时原地翻译',
             '英语游戏实时原地翻译',
             '源语言',
             '决定词库原文语言与提示词模板',
-            '识别语言说明',
             '日语 -> 简体中文',
             '韩语 -> 简体中文',
             '英语 -> 简体中文',
-            '使用内置日文 OCR 与日语通用词典；仅匹配源语言为日语的游戏词库包，F10 剪贴板自动中译日。',
-            '使用内置韩语 PP-OCRv5 模型与韩语通用词典，保留韩语词间空格；切换语言不会修改当前游戏词库或清除缓存，F10 剪贴板自动中译韩。',
-            '复用内置 PP-OCRv5 轻量模型与英语通用词典，保留英文词间空格；切换语言不会修改当前游戏词库或清除缓存，F10 剪贴板自动中译英。',
             '当前识别语言为韩语，自动使用内置韩语 PP-OCRv5 轻量模型；上方日文模型选项仅在日语模式下生效。',
             '使用独显/核显加速 RapidOCR 模型识别，兼顾高精度与低延迟',
             'Windows 原生 WinRT OCR（韩语 ko-KR）',
@@ -876,7 +872,8 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
 
                 self.assertEqual(win.src_lang_seg.current_key(), 'ja')
                 self.assertEqual(win._src_lang_pill.current_lang(), 'ja')
-                self.assertEqual(win._src_lang_pill.src_label(), tr('日语 JA'))
+                self.assertEqual(win._src_lang_pill.src_label(), tr('日语'))
+                self.assertEqual(win._src_lang_pill.text(), f"{tr('日语')} → {tr('简体中文')}")
                 self.assertEqual(win._src_lang_pill.height(), win._game_pack_btn.height())
                 self.assertIsNotNone(win._src_lang_pill.parentWidget())
                 self.assertIs(win._src_lang_pill.parentWidget(), win._game_pack_btn.parentWidget())
@@ -893,6 +890,8 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
                 self.app.processEvents()
                 self.assertIsNotNone(win._src_lang_pill._popup)
                 self.assertEqual(len(win._src_lang_pill._popup._rows), 3)
+                self.assertEqual(win._src_lang_pill._popup._rows[0].pack_id(), 'ja')
+                self.assertEqual(win._src_lang_pill._popup._rows[0]._subtitle, tr('默认 · 日语 -> 简体中文'))
                 win._src_lang_pill._popup._on_pick('ko')
                 self.app.processEvents()
                 self.assertEqual(config['src_lang'], 'ko')
@@ -903,7 +902,8 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
                 mock_preload.assert_called()
                 self.assertEqual(win.src_lang_seg.current_key(), 'ko')
                 self.assertEqual(win._src_lang_pill.current_lang(), 'ko')
-                self.assertEqual(win._src_lang_pill.src_label(), tr('韩语 KO'))
+                self.assertEqual(win._src_lang_pill.src_label(), tr('韩语'))
+                self.assertEqual(win._src_lang_pill.text(), f"{tr('韩语')} → {tr('简体中文')}")
                 self.assertEqual(win._header_tagline_lbl.text(), tr('韩语游戏实时原地翻译'))
                 self.assertEqual(
                     win._home_hotkey_descs['clipboard_translate'].text(),
@@ -965,7 +965,8 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
                 mock_cache_clear.assert_not_called()
                 self.assertEqual(win.src_lang_seg.current_key(), 'en')
                 self.assertEqual(win._src_lang_pill.current_lang(), 'en')
-                self.assertEqual(win._src_lang_pill.src_label(), tr('英语 EN'))
+                self.assertEqual(win._src_lang_pill.src_label(), tr('英语'))
+                self.assertEqual(win._src_lang_pill.text(), f"{tr('英语')} → {tr('简体中文')}")
                 self.assertEqual(win._header_tagline_lbl.text(), tr('英语游戏实时原地翻译'))
                 self.assertEqual(
                     win._home_hotkey_descs['clipboard_translate'].text(),
@@ -1007,7 +1008,8 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
                 self.assertEqual(config['src_lang'], 'ja')
                 self.assertEqual(config['active_game_pack'], 'azur_promilia')
                 self.assertEqual(win._src_lang_pill.current_lang(), 'ja')
-                self.assertEqual(win._src_lang_pill.src_label(), tr('日语 JA'))
+                self.assertEqual(win._src_lang_pill.src_label(), tr('日语'))
+                self.assertEqual(win._src_lang_pill.text(), f"{tr('日语')} → {tr('简体中文')}")
                 self.assertEqual(win._header_tagline_lbl.text(), tr('日语游戏实时原地翻译'))
                 sp._switch_tab('perf')
                 self.app.processEvents()
@@ -1032,6 +1034,112 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
                 win.overlay.close()
                 win.close()
                 self.app.processEvents()
+
+    def test_language_labels_have_no_code_suffixes_and_no_clipping(self):
+        """验证顶栏胶囊、下拉菜单与三段源语言切换器在中英双语下均无冗余语言代码后缀、日语默认居首且无裁切"""
+        import re
+        from PySide6.QtGui import QFont, QFontMetrics
+        from foxo.config import DEFAULT_CONFIG
+        from foxo.ui.settings_window import SettingsWindow
+        from foxo.ui.widgets import ui_font
+
+        self.assertEqual(DEFAULT_CONFIG.get('src_lang'), 'ja')
+        code_re = re.compile(r'(?<![A-Za-z0-9_])(JA|KO|EN|ZH|JP|KR|CN)(?![A-Za-z0-9_])')
+
+        orig_lang = get_language()
+        orig_warmup = config.get('ocr_warmup', True)
+        config['ocr_warmup'] = False
+        try:
+            for ui_lang, expected_ja_pill, expected_segs, default_marker in (
+                ('zh', '日语 → 简体中文', ['日语', '韩语', '英语'], '默认'),
+                ('en', 'Japanese → Chinese', ['Japanese', 'Korean', 'English'], 'Default'),
+            ):
+                win = None
+                try:
+                    with patch('foxo.config.save_config'), \
+                         patch('foxo.ui.settings_window.GlobalHotkeyManager.register_defaults'), \
+                         patch('foxo.ui.settings_window.SettingsWindow._preload_ocr'), \
+                         patch('foxo.ui.settings_window.QSystemTrayIcon.show'), \
+                         patch('foxo.ui.settings_window.translate_pool.shutdown'), \
+                         patch('foxo.ui.settings_window.save_config'), \
+                         patch('foxo.ui.settings_window.reset_ocr_engine'), \
+                         patch('foxo.ui.settings_window.reset_dedup_state'):
+                        set_language(ui_lang)
+                        config['src_lang'] = 'ja'
+                        win = SettingsWindow()
+                        win.setAttribute(Qt.WA_DontShowOnScreen, True)
+                        win.show()
+                        self.app.processEvents()
+
+                        # 顶栏胶囊默认日语，且所有三种语言均无冗余英文代码后缀
+                        self.assertEqual(win._src_lang_pill.text(), expected_ja_pill)
+                        for code in ('ja', 'ko', 'en'):
+                            win._src_lang_pill.set_current_lang(code)
+                            pill_txt = win._src_lang_pill.text()
+                            self.assertIsNone(code_re.search(pill_txt), f'{ui_lang}/{code}: {pill_txt}')
+                        win._src_lang_pill.set_current_lang('ja')
+
+                        # 下拉菜单首项为日语并标注默认，且无代码后缀、副标题不溢出裁切
+                        win._src_lang_pill.open_popup()
+                        self.app.processEvents()
+                        popup = win._src_lang_pill._popup
+                        self.assertIsNotNone(popup)
+                        rows = popup._rows
+                        self.assertEqual([r.pack_id() for r in rows], ['ja', 'ko', 'en'])
+                        self.assertIn(default_marker, rows[0]._subtitle)
+                        fm_sub = QFontMetrics(ui_font(8.1, QFont.Medium))
+                        # row 可用文字宽度 = 卡片宽度 - 2*8(inner margin) - 2(border) - 14(left) - 30(right check)
+                        avail_sub_w = (popup.width() - popup.SHADOW_MARGIN * 2) - 62
+                        for r in rows:
+                            self.assertIsNone(code_re.search(r._title), f'{ui_lang} title: {r._title}')
+                            self.assertIsNone(code_re.search(r._subtitle), f'{ui_lang} sub: {r._subtitle}')
+                            self.assertLessEqual(
+                                fm_sub.horizontalAdvance(r._subtitle),
+                                avail_sub_w,
+                                f'{ui_lang} subtitle clipped: {r._subtitle}',
+                            )
+                        win._src_lang_pill.close_popup()
+
+                        # 主页三段切换器与翻译模式切换器等宽对齐，不挂载多余语言说明悬停卡片，且每段文字不裁切
+                        self.assertFalse(hasattr(win, '_src_lang_tooltip'))
+                        seg = win.src_lang_seg
+                        self.assertIsNone(getattr(seg, '_foxo_hover_tooltip_filter', None))
+                        self.assertEqual([lbl for _, lbl in seg._options], expected_segs)
+                        self.assertEqual(seg.width(), win.trans_mode_seg.width())
+                        seg_cell_w = (seg.width() - 2.0 * seg._pad) / len(seg._options)
+                        fm_seg = QFontMetrics(ui_font(seg._font_size, QFont.Bold))
+                        for _, lbl in seg._options:
+                            self.assertIsNone(code_re.search(lbl), f'{ui_lang} seg: {lbl}')
+                            self.assertLess(
+                                fm_seg.horizontalAdvance(lbl),
+                                seg_cell_w - 4.0,
+                                f'{ui_lang} seg clipped: {lbl} ({fm_seg.horizontalAdvance(lbl)} vs {seg_cell_w})',
+                            )
+
+                        # 词库包 -> 制作词库 三段切换器同样无后缀且不裁切
+                        sp = win.settings_panel
+                        sp._switch_tab('packs')
+                        sp._on_packs_sub_tab_changed('create')
+                        self.app.processEvents()
+                        pseg = sp._pack_src_lang_seg
+                        self.assertIsNotNone(pseg)
+                        self.assertEqual([lbl for _, lbl in pseg._options], expected_segs)
+                        pseg_cell_w = (pseg.width() - 2.0 * pseg._pad) / len(pseg._options)
+                        for _, lbl in pseg._options:
+                            self.assertLess(
+                                fm_seg.horizontalAdvance(lbl),
+                                pseg_cell_w - 4.0,
+                                f'{ui_lang} pack seg clipped: {lbl}',
+                            )
+                finally:
+                    if win is not None:
+                        win.overlay.close()
+                        win.close()
+                        self.app.processEvents()
+        finally:
+            config['ocr_warmup'] = orig_warmup
+            with patch('foxo.config.save_config'):
+                set_language(orig_lang)
 
 
 if __name__ == '__main__':
