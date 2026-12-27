@@ -886,29 +886,11 @@ private fun FloatingGeneralSettingsTab(
             }
         }
 
-        // General & Language & Guide
+        // General & Guide
         FoxoCascadeItem(index = 1, triggerKey = SettingsSubTab.FLOATING, onlyOnce = true) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 FoxoSectionDivider(title = strings.sectionGeneral)
                 FoxoCard {
-                    Text(
-                        text = strings.labelLanguage,
-                        color = FoxoColors.TextPrimary,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Spacer(modifier = Modifier.height(8.dp))
-                    FoxoSegmentedControl(
-                        options = listOf(
-                            "zh" to strings.langZh,
-                            "en" to strings.langEn,
-                        ),
-                        selectedKey = if (settings.language.lowercase().startsWith("en")) "en" else "zh",
-                        onSelect = { lang ->
-                            onUpdateSettings(settings.copy(language = lang))
-                        },
-                    )
-                    Spacer(modifier = Modifier.height(12.dp))
                     FoxoSecondaryButton(
                         text = strings.btnReopenGuide,
                         onClick = onReopenOnboarding,

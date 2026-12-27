@@ -231,6 +231,7 @@ data class FoxoSettings(
     val packRepoSource: String = "",
 ) {
     fun clamped(): FoxoSettings = copy(
+        language = "zh",
         ai = ai.copy(
             maxConcurrency = ai.maxConcurrency.coerceIn(2, 32),
             turboChunkSize = ai.turboChunkSize.coerceIn(1, 12),
@@ -296,7 +297,7 @@ data class FoxoSettings(
                 val aiObj = root.optJSONObject("ai")
                 val defaults = FoxoSettings()
                 FoxoSettings(
-                    language = root.optString("language", defaults.language),
+                    language = "zh",
                     onboardingCompleted = root.optBoolean("onboarding_completed", defaults.onboardingCompleted),
                     captureMode = CaptureMode.fromWireKey(root.optString("capture_mode", defaults.captureMode.wireKey)),
                     translationMode = TranslationMode.fromWireKey(root.optString("translation_mode", defaults.translationMode.wireKey)),

@@ -87,7 +87,9 @@ class FoxoConfigTest {
         val serialized = original.toJsonString()
         val decoded = FoxoSettings.fromJsonString(serialized)
 
-        assertEquals("en", decoded.language)
+        // UI language is locked to Simplified Chinese even if persisted JSON had "en"
+        assertEquals("zh", decoded.language)
+        assertEquals("zh", FoxoSettings.fromJsonString("""{"language":"en"}""").language)
         assertTrue(decoded.onboardingCompleted)
         assertEquals(CaptureMode.SINGLE_APP, decoded.captureMode)
         assertEquals(TranslationMode.LOCAL, decoded.translationMode)

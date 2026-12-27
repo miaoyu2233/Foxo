@@ -106,6 +106,10 @@ class MainActivityLaunchSmokeTest {
         findFirstMatchingNode("悬浮通用", "Floating").performClick()
         composeRule.waitForIdle()
         findFirstMatchingNode("方形悬浮图标", "Floating Foxo Icon").performScrollTo().assertIsDisplayed()
+        assertTrue(
+            "UI language switcher must not be displayed on Floating/General tab",
+            composeRule.onAllNodesWithText("界面语言", substring = true).fetchSemanticsNodes().isEmpty(),
+        )
 
         // Switch back to Translation sub-tab
         findFirstMatchingNode("翻译源", "Translation").performClick()
