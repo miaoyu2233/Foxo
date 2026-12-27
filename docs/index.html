@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Foxo 使用教程 - Windows & Android 10+ 零注入实时游戏 UI 翻译工具</title>
-  <meta name="description" content="Foxo Windows 与 Android 10+ 实时游戏翻译单页教程：主打日语游戏（默认日语到简体中文，同步支持韩语与英语），涵盖安装包下载、离线词库、DeepSeek / 百炼云端 API、本地 Ollama / LM Studio 与局域网部署、多游戏词库包及 F10 聊天翻译。" />
+  <meta name="description" content="Foxo Windows 与 Android 10+ 实时游戏翻译单页教程：主打日语游戏（默认日语到简体中文，同步支持韩语与英语），涵盖安装包下载、离线词库、DeepSeek / 百炼云端 API、本地 LM Studio / Ollama 与局域网部署、多游戏词库包及 F10 聊天翻译。" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect x='2' y='2' width='96' height='96' rx='24' fill='%23FFF8F2'/%3E%3Crect x='6.8' y='6.8' width='86.4' height='86.4' rx='21.5' ry='21.5' fill='none' stroke='%23FF9500' stroke-width='5.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M 24.4 43.6 L 24.4 26.0 Q 24.4 22.4 28.0 22.4 L 42.4 22.4 M 24.4 33.2 L 39.4 33.2' fill='none' stroke='%23FF9500' stroke-width='5.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Crect x='56.8' y='22.4' width='20.0' height='21.2' rx='10.0' ry='10.0' fill='none' stroke='%23FF9500' stroke-width='5.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Cpath d='M 24.0 56.8 L 42.4 77.2 M 42.4 56.8 L 24.0 77.2' fill='none' stroke='%23FF9500' stroke-width='5.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3Crect x='56.8' y='56.4' width='20.0' height='21.2' rx='10.0' ry='10.0' fill='none' stroke='%23FF9500' stroke-width='5.6' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E" />
   <style>
     :root {
@@ -821,7 +821,7 @@
       </div>
 
       <p class="hero-desc">
-        面向 Windows 10 / 11 的零注入游戏实时翻译工具，以<strong>日语游戏（默认 日语 -&gt; 简体中文）</strong>为核心，同时支持<strong>韩语 / 英语</strong>切换与纯简体中文界面。运行 <code>Foxo-Setup.exe</code> 即可开箱使用（内置 DirectML 显卡加速与日/韩/英 OCR 模型）：日常可免费用<strong>离线模式</strong>直替界面与词库，剧情全量翻译支持 <strong>DeepSeek / 百炼等云端 API</strong> 或零配置的<strong>本地 Ollama / LM Studio</strong>。
+        面向 Windows 10 / 11 的零注入游戏实时翻译工具，以<strong>日语游戏（默认 日语 -&gt; 简体中文）</strong>为核心，同时支持<strong>韩语 / 英语</strong>切换与纯简体中文界面。运行 <code>Foxo-Setup.exe</code> 即可开箱使用（内置 DirectML 显卡加速与日/韩/英 OCR 模型）：日常可免费用<strong>离线模式</strong>直替界面与词库，剧情全量翻译支持 <strong>DeepSeek / 百炼等云端 API</strong> 或零配置的<strong>本地 LM Studio / Ollama</strong>。
       </p>
 
       <div class="hero-actions">
@@ -833,7 +833,7 @@
       <div class="hero-tags">
         <span class="tag tag-accent">默认日语 · 支持韩/英</span>
         <span class="tag tag-success">离线词库免费可用</span>
-        <span class="tag">本地 Ollama / LM Studio</span>
+        <span class="tag">本地 LM Studio / Ollama</span>
         <span class="tag">DirectML 显卡加速</span>
         <span class="tag">多游戏专属词库</span>
         <span class="tag">F10 聊天翻译</span>
@@ -877,7 +877,7 @@
         </div>
         <div class="sub-card">
           <h3>何时需要联网或本地大模型</h3>
-          <p>未命中词库与缓存的新增剧情、长段对话会保留原文不遮挡。如需<strong>翻译游戏内全部文本</strong>，按第三步接入云端 API 或本机 Ollama / LM Studio 即可。</p>
+          <p>未命中词库与缓存的新增剧情、长段对话会保留原文不遮挡。如需<strong>翻译游戏内全部文本</strong>，按第三步接入云端 API 或本机 LM Studio / Ollama 即可。</p>
         </div>
       </div>
     </section>
@@ -888,21 +888,21 @@
         <h2>全量翻译配置：云端 API 或本地部署</h2>
       </div>
       <p>
-        主页保持<strong>网络翻译</strong>后，在 <strong>设置 -&gt; 翻译源</strong> 选择云端 API（开箱默认填入 <strong>DeepSeek Flash</strong>，点击预设旁<strong>跳转到官方 API 页面</strong>即可直达密钥页），或直接切换顶部标签启用零配置的<strong>本地 Ollama / 本地 LM Studio</strong>。
+        主页保持<strong>网络翻译</strong>后，在 <strong>设置 -&gt; 翻译源</strong> 选择云端 API（开箱默认填入 <strong>DeepSeek Flash</strong>，点击预设旁<strong>跳转到官方 API 页面</strong>即可直达密钥页），或直接切换顶部标签启用零配置的<strong>本地 LM Studio / 本地 Ollama</strong>。
       </p>
 
       <div class="callout callout-success">
         <div class="callout-title">云端费用极低，本地部署零费用</div>
         <p><strong>云端 API：</strong>按量计费无月费，配合词库直替与服务端 Prompt Cache，首次游玩每小时仅需几分钱；常见界面写入本地 SQLite 缓存后，<strong>日常游玩几乎零消耗</strong>。</p>
-        <p><strong>本地部署：</strong>使用本机 Ollama 或 LM Studio 推理完全离线且零 API 费用，自动绕过系统代理，切回在线 AI 时原云端密钥无损恢复。</p>
+        <p><strong>本地部署：</strong>使用本机 LM Studio 或 Ollama 推理完全离线且零 API 费用，自动绕过系统代理，切回在线 AI 时原云端密钥无损恢复。</p>
       </div>
 
       <div class="provider-tab-group">
       <div class="provider-tabs" role="tablist" aria-label="桌面版 AI 服务商教程切换">
         <button class="provider-tab active" type="button" role="tab" aria-selected="true" data-provider-tab="deepseek">方案 A：DeepSeek 官方 API</button>
         <button class="provider-tab" type="button" role="tab" aria-selected="false" data-provider-tab="qwen">方案 B：阿里云百炼 Qwen</button>
-        <button class="provider-tab" type="button" role="tab" aria-selected="false" data-provider-tab="ollama">方案 C：本地 Ollama</button>
-        <button class="provider-tab" type="button" role="tab" aria-selected="false" data-provider-tab="lmstudio">方案 D：本地 LM Studio</button>
+        <button class="provider-tab" type="button" role="tab" aria-selected="false" data-provider-tab="lmstudio">方案 C：本地 LM Studio</button>
+        <button class="provider-tab" type="button" role="tab" aria-selected="false" data-provider-tab="ollama">方案 D：本地 Ollama</button>
       </div>
 
       <div class="provider-panel active" role="tabpanel" data-provider-panel="deepseek">
@@ -977,6 +977,33 @@
         </ol>
       </div>
 
+      <div class="provider-panel" id="local-lmstudio" role="tabpanel" data-provider-panel="lmstudio">
+        <div class="callout">
+          <div class="callout-title">如何选择适合自己的本地模型？</div>
+          <p><strong>具体选择哪款本地模型与量化版本，请结合自身显卡显存、系统内存与目标游玩语言自行询问 AI</strong>（告知 AI 你的显存与速度/质量偏好，获取合适的量化模型建议）。本教程不固定推荐具体模型。</p>
+        </div>
+        <ol class="steps-list">
+          <li class="step-item">
+            <span class="step-num">1</span>
+            <div class="step-body">
+              <strong>安装 LM Studio 并加载模型：</strong>前往 <a href="https://lmstudio.ai/" target="_blank" rel="noopener">LM Studio 官网</a> 安装客户端，按自行询问 AI 得到的建议搜索下载模型，并点击 <strong>Load（加载）</strong> 载入显存或内存。
+            </div>
+          </li>
+          <li class="step-item">
+            <span class="step-num">2</span>
+            <div class="step-body">
+              <strong>开启本地服务器：</strong>进入左侧 <strong>Developer（本地服务器）</strong> 页面，点击 <strong>Start Server</strong> 启动服务（默认端口 <code>1234</code>）。
+            </div>
+          </li>
+          <li class="step-item">
+            <span class="step-num">3</span>
+            <div class="step-body">
+              <strong>在 Foxo 自动检测并测试：</strong>打开 <strong>设置 -&gt; 翻译源</strong>，顶部切至 <strong>本地 LM Studio</strong>，软件自动识别已加载模型（<strong>免填地址与 API Key，自动绕过系统代理</strong>），点击 <strong>测试日译中效果</strong> 确认连通即可开始。
+            </div>
+          </li>
+        </ol>
+      </div>
+
       <div class="provider-panel" id="local-ollama" role="tabpanel" data-provider-panel="ollama">
         <div class="callout">
           <div class="callout-title">如何选择适合自己的本地模型？</div>
@@ -1008,33 +1035,6 @@
             <span class="step-num">3</span>
             <div class="step-body">
               <strong>在 Foxo 自动检测并测试：</strong>打开 <strong>设置 -&gt; 翻译源</strong>，将顶部切至 <strong>本地 Ollama</strong>。软件自动检测本机服务与已加载/已下载模型（<strong>免填地址与 API Key，自动绕过系统代理</strong>），点击底部 <strong>测试日译中效果</strong> 确认正常即可游玩。
-            </div>
-          </li>
-        </ol>
-      </div>
-
-      <div class="provider-panel" id="local-lmstudio" role="tabpanel" data-provider-panel="lmstudio">
-        <div class="callout">
-          <div class="callout-title">如何选择适合自己的本地模型？</div>
-          <p><strong>具体选择哪款本地模型与量化版本，请结合自身显卡显存、系统内存与目标游玩语言自行询问 AI</strong>（告知 AI 你的显存与速度/质量偏好，获取合适的量化模型建议）。本教程不固定推荐具体模型。</p>
-        </div>
-        <ol class="steps-list">
-          <li class="step-item">
-            <span class="step-num">1</span>
-            <div class="step-body">
-              <strong>安装 LM Studio 并加载模型：</strong>前往 <a href="https://lmstudio.ai/" target="_blank" rel="noopener">LM Studio 官网</a> 安装客户端，按自行询问 AI 得到的建议搜索下载模型，并点击 <strong>Load（加载）</strong> 载入显存或内存。
-            </div>
-          </li>
-          <li class="step-item">
-            <span class="step-num">2</span>
-            <div class="step-body">
-              <strong>开启本地服务器：</strong>进入左侧 <strong>Developer（本地服务器）</strong> 页面，点击 <strong>Start Server</strong> 启动服务（默认端口 <code>1234</code>）。
-            </div>
-          </li>
-          <li class="step-item">
-            <span class="step-num">3</span>
-            <div class="step-body">
-              <strong>在 Foxo 自动检测并测试：</strong>打开 <strong>设置 -&gt; 翻译源</strong>，顶部切至 <strong>本地 LM Studio</strong>，软件自动识别已加载模型（<strong>免填地址与 API Key，自动绕过系统代理</strong>），点击 <strong>测试日译中效果</strong> 确认连通即可开始。
             </div>
           </li>
         </ol>
@@ -1307,7 +1307,7 @@
         <h2>离线词库、云端 API 与本地/局域网部署</h2>
       </div>
       <p>
-        主页或 <strong>设置 -&gt; 翻译源</strong> 可一键切换：<strong>本地词库</strong>（免费离线 0ms 直替界面与词库）、<strong>在线 AI</strong>（云端 API 全量翻译，预设旁支持<strong>跳转到官方 API 页面</strong>），或<strong>本地 / 局域网</strong>（连接同一 Wi-Fi 电脑的 Ollama / LM Studio，零手机发热、零 API 费用）。
+        主页或 <strong>设置 -&gt; 翻译源</strong> 可一键切换：<strong>本地词库</strong>（免费离线 0ms 直替界面与词库）、<strong>在线 AI</strong>（云端 API 全量翻译，预设旁支持<strong>跳转到官方 API 页面</strong>），或<strong>本地 / 局域网</strong>（连接同一 Wi-Fi 电脑的 LM Studio / Ollama，零手机发热、零 API 费用）。
       </p>
 
       <div class="provider-tab-group" style="margin-top: 14px;">
@@ -1389,12 +1389,12 @@
           <p><strong>具体下载哪款本地模型与量化大小，请根据电脑的显卡显存、系统内存（或手机可用内存）以及目标游玩语言（日语 / 韩语 / 英语）自行询问 AI</strong>。本教程不固定推荐具体模型。</p>
         </div>
 
-        <h3 style="margin-top: 14px; font-size: 15px;">方式一：连接同一 Wi-Fi 下电脑的 Ollama / LM Studio（推荐）</h3>
+        <h3 style="margin-top: 14px; font-size: 15px;">方式一：连接同一 Wi-Fi 下电脑的 LM Studio / Ollama（推荐）</h3>
         <ol class="steps-list">
           <li class="step-item">
             <span class="step-num">1</span>
             <div class="step-body">
-              <strong>电脑安装并准备模型：</strong>安装 <a href="https://ollama.com/download" target="_blank" rel="noopener">Ollama</a> 或 <a href="https://lmstudio.ai/" target="_blank" rel="noopener">LM Studio</a>，按自行询问 AI 得到的建议下载或加载模型。
+              <strong>电脑安装并准备模型：</strong>安装 <a href="https://lmstudio.ai/" target="_blank" rel="noopener">LM Studio</a> 或 <a href="https://ollama.com/download" target="_blank" rel="noopener">Ollama</a>，按自行询问 AI 得到的建议下载或加载模型。
             </div>
           </li>
           <li class="step-item">
@@ -1402,15 +1402,15 @@
             <div class="step-body">
               <strong>开启局域网访问并放行防火墙：</strong>
               <ul class="bullet-list" style="margin-top: 6px;">
-                <li><strong>Ollama：</strong>设置环境变量 <code>OLLAMA_HOST=0.0.0.0</code> 后重启，防火墙放行 <code>11434</code> 端口。</li>
                 <li><strong>LM Studio：</strong>在 <strong>Developer（本地服务器）</strong> 勾选 <strong>Serve on Local Network（允许局域网访问）</strong> 并启动（端口 <code>1234</code>），放行防火墙。</li>
+                <li><strong>Ollama：</strong>设置环境变量 <code>OLLAMA_HOST=0.0.0.0</code> 后重启，防火墙放行 <code>11434</code> 端口。</li>
               </ul>
             </div>
           </li>
           <li class="step-item">
             <span class="step-num">3</span>
             <div class="step-body">
-              <strong>查电脑内网 IP 并自动检测：</strong>手机与电脑连同一 Wi-Fi，电脑命令行执行 <code>ipconfig</code> 记下 Wi-Fi 的 IPv4 地址（如 <code>192.168.x.x</code>）；手机打开 <strong>设置 -&gt; 翻译源 -&gt; 本地 / 局域网</strong>，选 <strong>Ollama</strong> 或 <strong>LM Studio</strong> 填入 IP 并点 <strong>自动检测</strong>（免 API Key，自动绕过代理，仅私网允许明文 HTTP）。
+              <strong>查电脑内网 IP 并自动检测：</strong>手机与电脑连同一 Wi-Fi，电脑命令行执行 <code>ipconfig</code> 记下 Wi-Fi 的 IPv4 地址（如 <code>192.168.x.x</code>）；手机打开 <strong>设置 -&gt; 翻译源 -&gt; 本地 / 局域网</strong>，选 <strong>LM Studio</strong> 或 <strong>Ollama</strong> 填入 IP 并点 <strong>自动检测</strong>（免 API Key，自动绕过代理，仅私网允许明文 HTTP）。
             </div>
           </li>
         </ol>
@@ -1469,7 +1469,7 @@
         </div>
         <div class="faq-item">
           <div class="faq-q">如何进一步节省 AI 费用？</div>
-          <div class="faq-a">在线跑过一轮常用菜单后译文已写入本地缓存，之后可随时切回<strong>本地词库</strong>离线免费使用，或改用局域网电脑的 Ollama / LM Studio。</div>
+          <div class="faq-a">在线跑过一轮常用菜单后译文已写入本地缓存，之后可随时切回<strong>本地词库</strong>离线免费使用，或改用局域网电脑的 LM Studio / Ollama。</div>
         </div>
       </div>
     </section>

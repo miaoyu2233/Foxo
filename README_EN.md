@@ -4,7 +4,7 @@
 
 <br/>
 
-[简体中文](README.md) &nbsp;·&nbsp; **English** &nbsp;&nbsp;|&nbsp;&nbsp; [Preview](#interface-preview) &nbsp;·&nbsp; [Capabilities](#core-capabilities) &nbsp;·&nbsp; [Quick Start](#quick-start) &nbsp;·&nbsp; [Local Deployment](#local-deployment-ollama--lm-studio) &nbsp;·&nbsp; [Pipeline](#pipeline--security) &nbsp;·&nbsp; [Hotkeys](#global-hotkeys) &nbsp;·&nbsp; [AI &amp; Packs](#ai-providers--game-packs) &nbsp;·&nbsp; [Development](#project-structure--development)
+[简体中文](README.md) &nbsp;·&nbsp; **English** &nbsp;&nbsp;|&nbsp;&nbsp; [Preview](#interface-preview) &nbsp;·&nbsp; [Capabilities](#core-capabilities) &nbsp;·&nbsp; [Quick Start](#quick-start) &nbsp;·&nbsp; [Local Deployment](#local-deployment-lm-studio--ollama) &nbsp;·&nbsp; [Pipeline](#pipeline--security) &nbsp;·&nbsp; [Hotkeys](#global-hotkeys) &nbsp;·&nbsp; [AI &amp; Packs](#ai-providers--game-packs) &nbsp;·&nbsp; [Development](#project-structure--development)
 
 <br/>
 
@@ -19,7 +19,7 @@
 
 > **Zero-injection, zero-root, safer real-time in-place OCR overlay translator for Windows PC and Android 10+ games (Simplified Chinese UI on both platforms).**
 >
-> Built primarily for **Japanese games (Japanese -> Simplified Chinese by default)** with **Korean** and **English** source language support, sharing one codebase and game-pack ecosystem across Windows and Android: instant **Online / Offline Local** mode switching, auto-detecting **Online AI / Local Ollama / Local LM Studio** providers, 0ms 3-tier game packs, GPU-accelerated OCR, click-through adaptive overlays, and PC **F10 clipboard spoken chat translation**.
+> Built primarily for **Japanese games (Japanese -> Simplified Chinese by default)** with **Korean** and **English** source language support, sharing one codebase and game-pack ecosystem across Windows and Android: instant **Online / Offline Local** mode switching, auto-detecting **Online AI / Local LM Studio / Local Ollama** providers, 0ms 3-tier game packs, GPU-accelerated OCR, click-through adaptive overlays, and PC **F10 clipboard spoken chat translation**.
 
 <div align="center">
   <img src=".github/assets/divider.svg" alt="" width="100%">
@@ -53,7 +53,7 @@
 
 ### Fast Setup
 
-1. **Pick a Game Pack & Mode**: Select or create a game pack from the top bar. Switch to **Local Translation** for offline 0-API UI/gear matching, or stay in **Online Translation** and configure an API key under **Settings -> Translation Source** (pre-filled with **DeepSeek Flash** plus a one-click **Open Official API Page** button) — or use **Local Deployment (Ollama / LM Studio)**.
+1. **Pick a Game Pack & Mode**: Select or create a game pack from the top bar. Switch to **Local Translation** for offline 0-API UI/gear matching, or stay in **Online Translation** and configure an API key under **Settings -> Translation Source** (pre-filled with **DeepSeek Flash** plus a one-click **Open Official API Page** button) — or use **Local Deployment (LM Studio / Ollama)**.
 2. **Choose Source Language & Capture Mode**: Defaults to **Japanese -> Simplified Chinese**, with one-click switching to **Korean** or **English** (never mutates `active_game_pack` or clears cache). PC supports **App Window / Fullscreen / Region**; Android supports **Fullscreen / Region / Single App** controlled by the floating `FO/XO` icon (tap for single-page, long-press for auto, double-tap for menu).
 3. **In-Game Control**: Control everything via `F6` / `F8` / `F9` / `F10` on PC (UAC elevation on launch is only for reliable hotkeys over elevated games); closing the window minimizes Foxo to the system tray.
 
@@ -61,17 +61,17 @@
   <img src=".github/assets/divider.svg" alt="" width="100%">
 </div>
 
-## Local Deployment (Ollama / LM Studio)
+## Local Deployment (LM Studio / Ollama)
 
 Run open-source models locally or on a LAN PC with zero API cost:
 
 - **Windows PC (Zero-Config Auto-Detection)**:
-  1. Install and start [Ollama](https://ollama.com/download) (default port `11434`) or [LM Studio](https://lmstudio.ai/) (open the `Developer` tab and click **Start Server**, default port `1234`).
-  2. In Foxo **Settings -> Translation Source**, switch the top bar to **Local Ollama** or **Local LM Studio**. Foxo automatically detects the running service and loaded/installed models in the background (no URL or API key typing, automatic localhost proxy bypass; switching back to **Online AI** restores your saved cloud profile).
-  3. Detailed walkthroughs: [Windows Local Ollama Guide](https://miaoyu2233.github.io/Foxo/?platform=desktop#local-ollama) · [Windows Local LM Studio Guide](https://miaoyu2233.github.io/Foxo/?platform=desktop#local-lmstudio).
+  1. Install and start [LM Studio](https://lmstudio.ai/) (open the `Developer` tab and click **Start Server**, default port `1234`) or [Ollama](https://ollama.com/download) (default port `11434`).
+  2. In Foxo **Settings -> Translation Source**, switch the top bar to **Local LM Studio** or **Local Ollama**. Foxo automatically detects the running service and loaded/installed models in the background (no URL or API key typing, automatic localhost proxy bypass; switching back to **Online AI** restores your saved cloud profile).
+  3. Detailed walkthroughs: [Windows Local LM Studio Guide](https://miaoyu2233.github.io/Foxo/?platform=desktop#local-lmstudio) · [Windows Local Ollama Guide](https://miaoyu2233.github.io/Foxo/?platform=desktop#local-ollama).
 - **Android (LAN PC / On-Device Loopback)**:
-  1. Enable LAN access on a PC on the same Wi-Fi: set `OLLAMA_HOST=0.0.0.0` (allow port `11434`) for Ollama, or toggle **Serve on Local Network** (allow port `1234`) in LM Studio.
-  2. In Foxo Android **Settings -> Translation Source**, switch to **Local / LAN**, pick `Ollama` or `LM Studio`, enter your PC's LAN IP (or tap **Local 127.0.0.1** for an on-device server), and tap **Auto Detect** (cleartext HTTP is strictly restricted to loopback/RFC1918 private LANs while public hosts require HTTPS; cloud API keys remain encrypted in Android Keystore).
+  1. Enable LAN access on a PC on the same Wi-Fi: toggle **Serve on Local Network** (allow port `1234`) in LM Studio, or set `OLLAMA_HOST=0.0.0.0` (allow port `11434`) for Ollama.
+  2. In Foxo Android **Settings -> Translation Source**, switch to **Local / LAN**, pick `LM Studio` or `Ollama`, enter your PC's LAN IP (or tap **Local 127.0.0.1** for an on-device server), and tap **Auto Detect** (cleartext HTTP is strictly restricted to loopback/RFC1918 private LANs while public hosts require HTTPS; cloud API keys remain encrypted in Android Keystore).
   3. Detailed walkthrough: [Android LAN / Local Deployment Guide](https://miaoyu2233.github.io/Foxo/?platform=mobile#m-local-ai).
 - **Choosing a Local Model**: Which specific model and quantization to download depends on your GPU VRAM, RAM, and primary game language — please ask an AI assistant for an up-to-date recommendation tailored to your hardware.
 
@@ -152,8 +152,8 @@ Ships with `12` quick presets (with an **Open Official API Page** button right b
 | **Bailian Qwen-Flash** | `qwen-flash` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | Low-latency Alibaba Bailian endpoint |
 | **Bailian Qwen-MT** | `qwen-mt-flash` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | Dedicated MT model |
 | **Doubao** | `doubao-1-5-lite-32k` | `https://ark.cn-beijing.volces.com/api/v3` | Auto-disables thinking |
-| **Local Ollama** | Auto-detected | `http://127.0.0.1:11434/v1` | One-click auto-detect, no API key, automatic localhost proxy bypass |
 | **Local LM Studio** | Auto-detected | `http://127.0.0.1:1234/v1` | One-click auto-detect, no API key, automatic localhost proxy bypass |
+| **Local Ollama** | Auto-detected | `http://127.0.0.1:11434/v1` | One-click auto-detect, no API key, automatic localhost proxy bypass |
 | **OpenAI** | `gpt-4o-mini` | `https://api.openai.com/v1` | Standard OpenAI API |
 | **OpenRouter** | `openai/gpt-4o-mini` | `https://openrouter.ai/api/v1` | Multi-model aggregator |
 | **OpenCode Zen** | `big-pickle` | `https://opencode.ai/zen/v1` | Compatible preset |

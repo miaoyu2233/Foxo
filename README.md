@@ -4,7 +4,7 @@
 
 <br/>
 
-**简体中文** &nbsp;·&nbsp; [English](README_EN.md) &nbsp;&nbsp;|&nbsp;&nbsp; [界面预览](#界面预览) &nbsp;·&nbsp; [核心能力](#核心能力) &nbsp;·&nbsp; [使用方式](#使用方式) &nbsp;·&nbsp; [本地部署](#本地部署ollama--lm-studio) &nbsp;·&nbsp; [工作原理](#工作原理与安全边界) &nbsp;·&nbsp; [全局热键](#全局热键) &nbsp;·&nbsp; [AI 与词库包](#ai-翻译源与游戏词库包) &nbsp;·&nbsp; [开发与打包](#项目结构与开发打包)
+**简体中文** &nbsp;·&nbsp; [English](README_EN.md) &nbsp;&nbsp;|&nbsp;&nbsp; [界面预览](#界面预览) &nbsp;·&nbsp; [核心能力](#核心能力) &nbsp;·&nbsp; [使用方式](#使用方式) &nbsp;·&nbsp; [本地部署](#本地部署lm-studio--ollama) &nbsp;·&nbsp; [工作原理](#工作原理与安全边界) &nbsp;·&nbsp; [全局热键](#全局热键) &nbsp;·&nbsp; [AI 与词库包](#ai-翻译源与游戏词库包) &nbsp;·&nbsp; [开发与打包](#项目结构与开发打包)
 
 <br/>
 
@@ -19,7 +19,7 @@
 
 > **零注入、免 Root、更安全的 Windows PC 与 Android 10+ 游戏实时原地覆盖翻译工具（双端纯简体中文界面）**
 >
-> 以**日语游戏（默认 日语 -> 简体中文）**为核心打造，同时支持**韩语**与**英语**扩展，双端共用同一代码库与词库生态：支持 **网络翻译 / 本地离线** 一键切换、**在线 AI / 本地 Ollama / 本地 LM Studio** 自动探测、多游戏专属词库包 0ms 直替、GPU 加速 OCR、点击穿透原位融合覆盖层，以及 PC 端 **F10 剪贴板口语聊天翻译**。
+> 以**日语游戏（默认 日语 -> 简体中文）**为核心打造，同时支持**韩语**与**英语**扩展，双端共用同一代码库与词库生态：支持 **网络翻译 / 本地离线** 一键切换、**在线 AI / 本地 LM Studio / 本地 Ollama** 自动探测、多游戏专属词库包 0ms 直替、GPU 加速 OCR、点击穿透原位融合覆盖层，以及 PC 端 **F10 剪贴板口语聊天翻译**。
 
 <div align="center">
   <img src=".github/assets/divider.svg" alt="" width="100%">
@@ -53,7 +53,7 @@
 
 ### 快速上手
 
-1. **选择词库与翻译模式**：在顶栏选择或创建专属游戏词库包。只看常用界面与装备说明可直接切换 **本地翻译**（零网络、零费用）；如需翻译剧情对话，保持 **网络翻译**，在 **设置 -> 翻译源** 中使用云端 AI（默认填入 **DeepSeek Flash**，点 **跳转到官方 API 页面** 获取 Key 后粘贴即可）或切换 **本地部署（Ollama / LM Studio）**。
+1. **选择词库与翻译模式**：在顶栏选择或创建专属游戏词库包。只看常用界面与装备说明可直接切换 **本地翻译**（零网络、零费用）；如需翻译剧情对话，保持 **网络翻译**，在 **设置 -> 翻译源** 中使用云端 AI（默认填入 **DeepSeek Flash**，点 **跳转到官方 API 页面** 获取 Key 后粘贴即可）或切换 **本地部署（LM Studio / Ollama）**。
 2. **确认识别语言与模式**：默认 **日语 -> 简体中文**，可在顶栏下拉或主页一键切换 **韩语 / 英语**（切换源语言不改动当前词库包、不清除缓存）。PC 端支持 **应用窗口 / 全屏 / 选区**，Android 端支持 **全屏 / 选区 / 单应用** 并通过方形悬浮 `FO/XO` 图标操控（单击单页翻译、长按自动翻译、双击菜单）。
 3. **游戏内快捷操控**：PC 端按 `F6` / `F8` / `F9` / `F10` 无缝控场（启动请求 UAC 管理员权限仅用于确保热键在管理员权限游戏前台生效）；关闭窗口默认缩入系统托盘驻留。
 
@@ -61,17 +61,17 @@
   <img src=".github/assets/divider.svg" alt="" width="100%">
 </div>
 
-## 本地部署（Ollama / LM Studio）
+## 本地部署（LM Studio / Ollama）
 
 不想使用云端 API 时，可直接对接本机或局域网电脑运行的开源大模型，全程零 API 费用：
 
 - **Windows PC（零配置自动检测）**：
-  1. 在电脑安装并启动 [Ollama](https://ollama.com/download)（默认端口 `11434`）或 [LM Studio](https://lmstudio.ai/)（进入 `Developer` 页开启本地服务器，默认端口 `1234`）。
-  2. 打开 Foxo **设置 -> 翻译源**，将顶部切换为 **本地 Ollama** 或 **本地 LM Studio**，软件自动在后台探测端口与已加载/已下载模型并直接选用（免填地址与 API Key，自动绕过系统代理；切回 **在线 AI** 自动恢复原云端配置）。
-  3. 详细步骤见在线教程：[Windows 本地 Ollama 教程](https://miaoyu2233.github.io/Foxo/?platform=desktop#local-ollama) · [Windows 本地 LM Studio 教程](https://miaoyu2233.github.io/Foxo/?platform=desktop#local-lmstudio)。
+  1. 在电脑安装并启动 [LM Studio](https://lmstudio.ai/)（进入 `Developer` 页开启本地服务器，默认端口 `1234`）或 [Ollama](https://ollama.com/download)（默认端口 `11434`）。
+  2. 打开 Foxo **设置 -> 翻译源**，将顶部切换为 **本地 LM Studio** 或 **本地 Ollama**，软件自动在后台探测端口与已加载/已下载模型并直接选用（免填地址与 API Key，自动绕过系统代理；切回 **在线 AI** 自动恢复原云端配置）。
+  3. 详细步骤见在线教程：[Windows 本地 LM Studio 教程](https://miaoyu2233.github.io/Foxo/?platform=desktop#local-lmstudio) · [Windows 本地 Ollama 教程](https://miaoyu2233.github.io/Foxo/?platform=desktop#local-ollama)。
 - **Android 手机（局域网电脑 / 本机端口）**：
-  1. 在同一 Wi-Fi 下的电脑开启局域网访问：Ollama 设置 `OLLAMA_HOST=0.0.0.0` 并放行 `11434` 端口；LM Studio 打开 **Serve on Local Network** 并放行 `1234` 端口。
-  2. 在手机 Foxo 进入 **设置 -> 翻译源**，切换至 **本地 / 局域网**，选择 `Ollama` 或 `LM Studio`，填入电脑内网 IP（或点击 **本机 127.0.0.1** 连接本机推理端口）并点击 **自动检测** 即可识别模型（仅放行私网/回环明文 HTTP，公网严格强制 HTTPS，原云端 API Key 经 Android Keystore 加密保留）。
+  1. 在同一 Wi-Fi 下的电脑开启局域网访问：LM Studio 打开 **Serve on Local Network** 并放行 `1234` 端口；Ollama 设置 `OLLAMA_HOST=0.0.0.0` 并放行 `11434` 端口。
+  2. 在手机 Foxo 进入 **设置 -> 翻译源**，切换至 **本地 / 局域网**，选择 `LM Studio` 或 `Ollama`，填入电脑内网 IP（或点击 **本机 127.0.0.1** 连接本机推理端口）并点击 **自动检测** 即可识别模型（仅放行私网/回环明文 HTTP，公网严格强制 HTTPS，原云端 API Key 经 Android Keystore 加密保留）。
   3. 详细步骤见在线教程：[Android 局域网 / 本机部署教程](https://miaoyu2233.github.io/Foxo/?platform=mobile#m-local-ai)。
 - **模型选型说明**：具体下载哪款本地模型与量化版本，请结合自身显存/内存大小与主要游玩语言自行询问 AI。
 
@@ -152,8 +152,8 @@
 | **百炼 Qwen-Flash** | `qwen-flash` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | 阿里云百炼低延迟直出 |
 | **百炼 Qwen-MT** | `qwen-mt-flash` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | 阿里机器翻译专精模型 |
 | **豆包** | `doubao-1-5-lite-32k` | `https://ark.cn-beijing.volces.com/api/v3` | 自动关闭深度思考 |
-| **本地 Ollama** | 自动检测 | `http://127.0.0.1:11434/v1` | 顶部切换「本地 Ollama」一键探测，免 API Key，绕过代理 |
 | **本地 LM Studio** | 自动检测 | `http://127.0.0.1:1234/v1` | 顶部切换「本地 LM Studio」一键探测，免 API Key，绕过代理 |
+| **本地 Ollama** | 自动检测 | `http://127.0.0.1:11434/v1` | 顶部切换「本地 Ollama」一键探测，免 API Key，绕过代理 |
 | **OpenAI** | `gpt-4o-mini` | `https://api.openai.com/v1` | OpenAI 官方接口 |
 | **OpenRouter** | `openai/gpt-4o-mini` | `https://openrouter.ai/api/v1` | 多模型聚合路由 |
 | **OpenCode Zen** | `big-pickle` | `https://opencode.ai/zen/v1` | 兼容接入预设 |
