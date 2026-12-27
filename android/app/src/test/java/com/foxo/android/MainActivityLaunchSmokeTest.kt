@@ -83,7 +83,7 @@ class MainActivityLaunchSmokeTest {
         findFirstMatchingNode("翻译源", "Translation").assertIsDisplayed()
 
         // Expand AI Quick Presets collapsible bar on Translation sub-tab & verify Official API jump button
-        findFirstMatchingNode("官方 API", "Official API").performScrollTo().assertIsDisplayed()
+        findFirstMatchingNode("跳转到官方 API 页面", "Open Official API Page").performScrollTo().assertIsDisplayed()
         findFirstMatchingNode("AI 快捷预设", "AI Quick Presets").performScrollTo().performClick()
         composeRule.waitForIdle()
 

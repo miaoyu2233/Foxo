@@ -3045,11 +3045,11 @@ class SettingsPanel(QFrame):
 
             ai_cfg = config.get('ai', {})
 
-            # 快捷预设置于 API 密钥上方（去框化分节标题 + 右侧「官方 API」直达按钮 + 默认收起的展开式表格选择器）
-            official_api_btn = AnimatedSecondaryButton(tr('官方 API'), variant='outline', radius=8)
+            # 快捷预设置于 API 密钥上方（去框化分节标题 + 右侧「跳转到官方 API 页面」直达按钮 + 默认收起的展开式表格选择器）
+            official_api_btn = AnimatedSecondaryButton(tr('跳转到官方 API 页面'), variant='outline', radius=8)
             official_api_btn.setFont(ui_font(8.8, QFont.Bold))
             official_api_btn.setFixedHeight(28)
-            official_api_btn.setMinimumWidth(84)
+            official_api_btn.setMinimumWidth(official_api_btn.sizeHint().width())
             official_api_btn.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
             self._ai_official_api_btn = official_api_btn
 

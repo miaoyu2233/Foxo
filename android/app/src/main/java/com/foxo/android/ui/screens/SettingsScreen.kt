@@ -225,25 +225,7 @@ private fun TranslationSettingsTab(
         // AI Quick Presets collapsible bar + Official API console jump
         FoxoCascadeItem(index = 1, triggerKey = SettingsSubTab.TRANSLATION, onlyOnce = true) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                FoxoSectionDivider(
-                    title = strings.sectionAiPresets,
-                    trailing = if (officialApiUrl.isNotEmpty()) {
-                        {
-                            FoxoSecondaryButton(
-                                text = strings.officialApi,
-                                onClick = {
-                                    if (officialApiUrl.startsWith("https://")) {
-                                        runCatching { uriHandler.openUri(officialApiUrl) }
-                                    }
-                                },
-                                accentSoft = true,
-                                minHeight = 30.dp,
-                            )
-                        }
-                    } else {
-                        null
-                    },
-                )
+                FoxoSectionDivider(title = strings.sectionAiPresets)
                 FoxoCollapsibleBar(
                     title = strings.sectionAiPresets,
                     subtitle = strings.presetsSubtitle,
@@ -267,6 +249,19 @@ private fun TranslationSettingsTab(
                             presetsExpanded = false
                             onShowToast("${strings.presetAppliedToast}: ${preset.name}", FoxoToastTone.SUCCESS)
                         },
+                    )
+                }
+                if (officialApiUrl.isNotEmpty()) {
+                    FoxoSecondaryButton(
+                        text = strings.officialApi,
+                        onClick = {
+                            if (officialApiUrl.startsWith("https://")) {
+                                runCatching { uriHandler.openUri(officialApiUrl) }
+                            }
+                        },
+                        accentSoft = true,
+                        minHeight = 36.dp,
+                        modifier = Modifier.fillMaxWidth(),
                     )
                 }
             }

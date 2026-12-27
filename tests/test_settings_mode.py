@@ -269,7 +269,7 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
             '在线 AI',
             '本地 Ollama',
             '本地 LM Studio',
-            '官方 API',
+            '跳转到官方 API 页面',
             '官网',
             '自动检测本机 Ollama 服务与已下载模型，无需填写地址或 API Key，本地推理自动绕过系统代理。',
             '自动检测本机 LM Studio 服务与已加载模型，无需填写地址或 API Key，本地推理自动绕过系统代理。',
@@ -1370,6 +1370,8 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
                 self.assertNotIn('Default', panel._ai_preset_toggle_btn._title)
                 btn = panel._ai_official_api_btn
                 self.assertIsNotNone(btn)
+                self.assertEqual(btn.text(), '跳转到官方 API 页面')
+                self.assertGreaterEqual(btn.width(), btn.fontMetrics().horizontalAdvance(btn.text()) + 12)
                 self.assertFalse(btn.isHidden())
                 self.assertTrue(btn.isEnabled())
 
@@ -1406,6 +1408,15 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
                 self.assertTrue(btn.isEnabled())
                 btn.click()
                 mock_open.assert_called_once_with(QUrl('https://platform.deepseek.com/api_keys'))
+
+                # 英文模式下按钮文案与宽度同样不裁切
+                set_language('en')
+                panel._switch_tab('provider')
+                self.app.processEvents()
+                btn_en = panel._ai_official_api_btn
+                self.assertIsNotNone(btn_en)
+                self.assertEqual(btn_en.text(), 'Open Official API Page')
+                self.assertGreaterEqual(btn_en.width(), btn_en.fontMetrics().horizontalAdvance(btn_en.text()) + 12)
         finally:
             config['ai_mode'] = orig_mode
             config['ai'] = orig_ai

@@ -195,7 +195,7 @@ All shortcuts can be customized in **Settings -> Hotkeys** with automatic combo 
 
 ### Built-in OpenAI-Compatible AI Presets
 
-Foxo ships with `12` quick presets (with an **Official API** button right beside the preset selector to jump straight to each provider's official API key page), live `/models` discovery with fuzzy dropdown filtering (preserving custom manual entries), and a top **Online AI / Local Ollama / Local LM Studio** mode switcher in **Settings -> Translation Source** (local modes auto-detect the running service and loaded/installed models with zero URL/API-key typing and automatic localhost proxy bypass, while seamlessly preserving and restoring your cloud profile when switching back), plus deterministic static System Prompt prefixes for server **Prompt Cache** hits and automatic non-thinking speed flags:
+Foxo ships with `12` quick presets (with an **Open Official API Page** button right beside the preset selector to jump straight to each provider's official API key page), live `/models` discovery with fuzzy dropdown filtering (preserving custom manual entries), and a top **Online AI / Local Ollama / Local LM Studio** mode switcher in **Settings -> Translation Source** (local modes auto-detect the running service and loaded/installed models with zero URL/API-key typing and automatic localhost proxy bypass, while seamlessly preserving and restoring your cloud profile when switching back), plus deterministic static System Prompt prefixes for server **Prompt Cache** hits and automatic non-thinking speed flags:
 
 | Preset | Default Model | Base URL | Notes |
 | :--- | :--- | :--- | :--- |
