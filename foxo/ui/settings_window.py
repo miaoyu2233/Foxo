@@ -2499,12 +2499,12 @@ class SettingsPanel(QFrame):
         cur_ai_mode = self._resolve_ai_mode()
         config['ai_mode'] = cur_ai_mode
 
-        # 顶部三模式分段切换器：在线 AI / 本地 Ollama / 本地 LM Studio
+        # 顶部三模式分段切换器：在线 AI / 本地 LM Studio / 本地 Ollama
         self._ai_mode_seg = AnimatedSegmentedControl(
             [
                 ('cloud', tr('在线 AI')),
-                ('ollama', tr('本地 Ollama')),
                 ('lmstudio', tr('本地 LM Studio')),
+                ('ollama', tr('本地 Ollama')),
             ],
             current_key=cur_ai_mode,
             height=36,

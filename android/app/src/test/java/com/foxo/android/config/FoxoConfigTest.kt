@@ -36,6 +36,11 @@ class FoxoConfigTest {
         assertTrue(FOXO_AI_PRESETS.any { it.name == "百炼 Qwen-Flash" && it.model == "qwen-flash" })
         assertTrue(FOXO_AI_PRESETS.any { it.name == "本地 LM Studio" && it.baseUrl == "http://127.0.0.1:1234/v1" })
         assertTrue(FOXO_AI_PRESETS.any { it.name == "OpenDesign Go" && it.model == "deepseek-v4.1-flash-eco" })
+        val lmIdx = FOXO_AI_PRESETS.indexOfFirst { it.name == "本地 LM Studio" }
+        val ollamaIdx = FOXO_AI_PRESETS.indexOfFirst { it.name == "本地 Ollama" }
+        assertTrue("LM Studio preset must precede Ollama preset", lmIdx in 0 until ollamaIdx)
+        assertEquals(LOCAL_AI_BACKEND_LMSTUDIO, FoxoSettings().localAiBackend)
+        assertEquals("", FoxoSettings().localAiHost)
 
         for (preset in FOXO_AI_PRESETS) {
             assertTrue("Preset ${preset.name} consoleUrl must be https://", preset.consoleUrl.startsWith("https://"))

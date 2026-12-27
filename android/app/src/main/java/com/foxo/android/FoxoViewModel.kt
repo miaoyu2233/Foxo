@@ -27,6 +27,7 @@ import com.foxo.android.pack.RemotePackItem
 import com.foxo.android.pipeline.FoxoServiceBridge
 import com.foxo.android.translation.AiTranslator
 import com.foxo.android.translation.CancelToken
+import com.foxo.android.translation.LanAiDiscovery
 import com.foxo.android.translation.LocalAiDetectResult
 import com.foxo.android.ui.FoxoStrings
 import com.foxo.android.ui.design.FoxoToastMessage
@@ -56,6 +57,7 @@ enum class MainTab(val key: String) {
 
 data class LocalAiUiState(
     val detecting: Boolean = false,
+    val progressText: String = "",
     val result: LocalAiDetectResult? = null,
 )
 
@@ -240,12 +242,13 @@ class FoxoViewModel(
     fun updateLocalAiHost(host: String, triggerDetect: Boolean = false) {
         val cur = settingsState
         val backend = normalizeLocalAiBackend(cur.localAiBackend)
+        val trimmed = host.trim()
         val updated = cur.copy(
             aiMode = "local",
             localAiBackend = backend,
-            localAiHost = host,
+            localAiHost = trimmed,
             ai = cur.ai.copy(
-                baseUrl = buildLocalAiBaseUrl(backend, host),
+                baseUrl = buildLocalAiBaseUrl(backend, trimmed.ifEmpty { "127.0.0.1" }),
                 apiKey = "",
             ),
         )
@@ -264,29 +267,51 @@ class FoxoViewModel(
     fun triggerDetectLocalAi(silent: Boolean = false) {
         val snap = settingsState
         val backend = normalizeLocalAiBackend(snap.localAiBackend)
-        val host = snap.localAiHost
+        val backendLabel = if (backend == "lmstudio") "LM Studio" else "Ollama"
+        val preferredHost = snap.localAiHost.trim()
         localAiDetectJob?.cancel()
-        localAiUiState = localAiUiState.copy(detecting = true)
+        localAiUiState = localAiUiState.copy(
+            detecting = true,
+            progressText = "正在自动扫描局域网内的 $backendLabel...",
+        )
         localAiDetectJob = viewModelScope.launch {
-            val res = withContext(Dispatchers.IO) {
-                container.aiTranslator.detectLocalAiService(
-                    backend = backend,
-                    hostOrUrl = host,
-                )
-            }
-            localAiUiState = LocalAiUiState(detecting = false, result = res)
+            val res = LanAiDiscovery.discoverAndDetectLocalAiService(
+                translator = container.aiTranslator,
+                backend = backend,
+                preferredHost = preferredHost,
+                onProgress = { msg ->
+                    mainHandler.post {
+                        if (localAiUiState.detecting) {
+                            localAiUiState = localAiUiState.copy(progressText = msg)
+                        }
+                    }
+                },
+            )
+            localAiUiState = LocalAiUiState(detecting = false, progressText = "", result = res)
             val latest = settingsState
             if (latest.aiMode == "local" && normalizeLocalAiBackend(latest.localAiBackend) == backend) {
-                val resolvedBaseUrl = res.baseUrl.ifBlank { buildLocalAiBaseUrl(backend, latest.localAiHost) }
+                val discoveredHost = res.discoveredHost.trim()
+                val nextHost = if (discoveredHost.isNotEmpty() && (res.ok || res.running)) {
+                    discoveredHost
+                } else {
+                    latest.localAiHost
+                }
+                val resolvedBaseUrl = res.baseUrl.ifBlank {
+                    buildLocalAiBaseUrl(backend, nextHost.ifBlank { "127.0.0.1" })
+                }
                 val currentModelValid = latest.ai.model.isNotBlank() && latest.ai.model in res.models
                 val chosenModel = when {
                     currentModelValid -> latest.ai.model
                     res.recommendedModel.isNotBlank() -> res.recommendedModel
                     else -> latest.ai.model
                 }
-                if (resolvedBaseUrl != latest.ai.baseUrl || chosenModel != latest.ai.model) {
+                if (nextHost != latest.localAiHost ||
+                    resolvedBaseUrl != latest.ai.baseUrl ||
+                    chosenModel != latest.ai.model
+                ) {
                     persistAndSyncSettings(
                         latest.copy(
+                            localAiHost = nextHost,
                             ai = latest.ai.copy(
                                 baseUrl = resolvedBaseUrl,
                                 apiKey = "",
@@ -298,8 +323,8 @@ class FoxoViewModel(
             }
             if (!silent) {
                 if (res.ok) {
-                    val label = if (backend == "lmstudio") "LM Studio" else "Ollama"
-                    showToast("已连接 $label，发现 ${res.models.size} 个可用模型", FoxoToastTone.SUCCESS)
+                    val hostTag = if (res.discoveredHost.isNotBlank()) "（${res.discoveredHost}）" else ""
+                    showToast("已自动发现局域网 $backendLabel$hostTag，共 ${res.models.size} 个模型", FoxoToastTone.SUCCESS)
                 } else if (res.error.isNotBlank()) {
                     showToast(res.error, FoxoToastTone.ERROR)
                 }

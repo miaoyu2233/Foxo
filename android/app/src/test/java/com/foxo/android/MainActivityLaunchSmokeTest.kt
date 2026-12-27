@@ -87,13 +87,19 @@ class MainActivityLaunchSmokeTest {
         findFirstMatchingNode("AI 快捷预设", "AI Quick Presets").performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        // Switch to Local / LAN AI mode and verify tutorial link, Ollama/LM Studio, and Auto Detect controls
+        // Switch to Local / LAN AI mode and verify tutorial link, LM Studio before Ollama, and LAN auto-detect controls
         findFirstMatchingNode("本地 / 局域网", "Local / LAN").performScrollTo().performClick()
         composeRule.waitForIdle()
         findFirstMatchingNode("本地部署教程", "Local Setup Guide").performScrollTo().assertIsDisplayed()
-        findFirstMatchingNode("Ollama").performScrollTo().assertIsDisplayed()
-        findFirstMatchingNode("LM Studio").performScrollTo().assertIsDisplayed()
-        findFirstMatchingNode("自动检测", "检测中...", "Auto Detect", "Detecting...").performScrollTo().assertIsDisplayed()
+        val lmNode = findFirstMatchingNode("LM Studio").performScrollTo()
+        val ollamaNode = findFirstMatchingNode("Ollama").performScrollTo()
+        lmNode.assertIsDisplayed()
+        ollamaNode.assertIsDisplayed()
+        assertTrue(
+            "LM Studio must appear to the left of Ollama",
+            lmNode.fetchSemanticsNode().boundsInRoot.left < ollamaNode.fetchSemanticsNode().boundsInRoot.left,
+        )
+        findFirstMatchingNode("自动检测局域网", "扫描中...", "Scan LAN", "Scanning...").performScrollTo().assertIsDisplayed()
         findFirstMatchingNode("本机 127.0.0.1", "Local 127.0.0.1").performScrollTo().assertIsDisplayed()
         // Switch back to Online AI mode
         findFirstMatchingNode("在线 AI", "Online AI").performScrollTo().performClick()

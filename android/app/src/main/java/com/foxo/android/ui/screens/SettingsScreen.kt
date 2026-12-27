@@ -328,8 +328,8 @@ private fun TranslationSettingsTab(
                         Spacer(modifier = Modifier.height(6.dp))
                         FoxoSegmentedControl(
                             options = listOf(
-                                LOCAL_AI_BACKEND_OLLAMA to la.localAiBackendOllama,
                                 LOCAL_AI_BACKEND_LMSTUDIO to la.localAiBackendLmStudio,
+                                LOCAL_AI_BACKEND_OLLAMA to la.localAiBackendOllama,
                             ),
                             selectedKey = settings.localAiBackend,
                             onSelect = { key -> onSelectLocalAiBackend(key) },
@@ -367,14 +367,22 @@ private fun TranslationSettingsTab(
                         Spacer(modifier = Modifier.height(10.dp))
 
                         val statusText = when {
-                            localAiState.detecting -> la.localAiStatusDetecting
+                            localAiState.detecting -> localAiState.progressText.ifBlank { la.localAiStatusDetecting }
                             detectRes == null -> la.localAiStatusIdle
-                            detectRes.ok -> String.format(
-                                Locale.US,
-                                la.localAiStatusReadyFmt,
-                                backendLabel,
-                                detectRes.models.size,
-                            )
+                            detectRes.ok -> {
+                                val hostText = detectRes.discoveredHost.ifBlank {
+                                    settings.localAiHost.ifBlank { LOCAL_AI_DEFAULT_HOST }
+                                }
+                                val baseReady = String.format(
+                                    Locale.US,
+                                    la.localAiStatusReadyFmt,
+                                    backendLabel,
+                                    hostText,
+                                    detectRes.models.size,
+                                )
+                                val chosen = settings.ai.model.ifBlank { detectRes.recommendedModel }
+                                if (chosen.isNotBlank()) "$baseReady，已选用 $chosen" else baseReady
+                            }
                             else -> detectRes.error.ifBlank { la.localAiStatusIdle }
                         }
                         val statusColor = when {

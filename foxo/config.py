@@ -123,8 +123,8 @@ AI_PRESETS = [
     ('百炼 Qwen-Flash', 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen-flash'),
     ('百炼 Qwen-MT', 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen-mt-flash'),
     ('豆包', 'https://ark.cn-beijing.volces.com/api/v3', 'doubao-1-5-lite-32k'),
-    ('本地 Ollama', 'http://127.0.0.1:11434/v1', 'qwen2.5:7b'),
     ('本地 LM Studio', 'http://127.0.0.1:1234/v1', ''),
+    ('本地 Ollama', 'http://127.0.0.1:11434/v1', 'qwen2.5:7b'),
     ('OpenAI', 'https://api.openai.com/v1', 'gpt-4o-mini'),
     ('OpenRouter', 'https://openrouter.ai/api/v1', 'openai/gpt-4o-mini'),
     ('OpenCode Zen', 'https://opencode.ai/zen/v1', 'big-pickle'),
@@ -138,8 +138,8 @@ AI_PRESET_CONSOLE_URLS = {
     '百炼 Qwen-Flash': 'https://bailian.console.aliyun.com/',
     '百炼 Qwen-MT': 'https://bailian.console.aliyun.com/',
     '豆包': 'https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey',
-    '本地 Ollama': 'https://ollama.com/download',
     '本地 LM Studio': 'https://lmstudio.ai/',
+    '本地 Ollama': 'https://ollama.com/download',
     'OpenAI': 'https://platform.openai.com/api-keys',
     'OpenRouter': 'https://openrouter.ai/keys',
     'OpenCode Zen': 'https://opencode.ai/zen',
@@ -149,14 +149,14 @@ AI_PRESET_CONSOLE_URLS = {
 }
 
 LOCAL_AI_BACKENDS = {
-    'ollama': 'http://127.0.0.1:11434/v1',
     'lmstudio': 'http://127.0.0.1:1234/v1',
+    'ollama': 'http://127.0.0.1:11434/v1',
 }
 
 TUTORIAL_WEB_BASE = 'https://miaoyu2233.github.io/Foxo/'
 LOCAL_AI_TUTORIAL_URLS = {
-    'ollama': f'{TUTORIAL_WEB_BASE}?platform=desktop#local-ollama',
     'lmstudio': f'{TUTORIAL_WEB_BASE}?platform=desktop#local-lmstudio',
+    'ollama': f'{TUTORIAL_WEB_BASE}?platform=desktop#local-ollama',
 }
 
 

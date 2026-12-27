@@ -69,9 +69,9 @@
   1. 在电脑安装并启动 [LM Studio](https://lmstudio.ai/)（进入 `Developer` 页开启本地服务器，默认端口 `1234`）或 [Ollama](https://ollama.com/download)（默认端口 `11434`）。
   2. 打开 Foxo **设置 -> 翻译源**，将顶部切换为 **本地 LM Studio** 或 **本地 Ollama**，软件自动在后台探测端口与已加载/已下载模型并直接选用（免填地址与 API Key，自动绕过系统代理；切回 **在线 AI** 自动恢复原云端配置）。
   3. 详细步骤见在线教程：[Windows 本地 LM Studio 教程](https://miaoyu2233.github.io/Foxo/?platform=desktop#local-lmstudio) · [Windows 本地 Ollama 教程](https://miaoyu2233.github.io/Foxo/?platform=desktop#local-ollama)。
-- **Android 手机（局域网电脑 / 本机端口）**：
+- **Android 手机（免填 IP 局域网自动发现 / 本机端口）**：
   1. 在同一 Wi-Fi 下的电脑开启局域网访问：LM Studio 打开 **Serve on Local Network** 并放行 `1234` 端口；Ollama 设置 `OLLAMA_HOST=0.0.0.0` 并放行 `11434` 端口。
-  2. 在手机 Foxo 进入 **设置 -> 翻译源**，切换至 **本地 / 局域网**，选择 `LM Studio` 或 `Ollama`，填入电脑内网 IP（或点击 **本机 127.0.0.1** 连接本机推理端口）并点击 **自动检测** 即可识别模型（仅放行私网/回环明文 HTTP，公网严格强制 HTTPS，原云端 API Key 经 Android Keystore 加密保留）。
+  2. 在手机 Foxo 进入 **设置 -> 翻译源**，切换至 **本地 / 局域网**，选择 `LM Studio` 或 `Ollama` 并点击 **自动检测局域网**，免填 IP 自动扫描同一 Wi-Fi 下的电脑并回填地址与模型（跨网段或自定义端口时支持手动输入 IP，也可点击 **本机 127.0.0.1** 连接本机端口；仅放行私网/回环明文 HTTP，公网严格强制 HTTPS，原云端 API Key 经 Android Keystore 加密保留）。
   3. 详细步骤见在线教程：[Android 局域网 / 本机部署教程](https://miaoyu2233.github.io/Foxo/?platform=mobile#m-local-ai)。
 - **模型选型说明**：具体下载哪款本地模型与量化版本，请结合自身显存/内存大小与主要游玩语言自行询问 AI。
 

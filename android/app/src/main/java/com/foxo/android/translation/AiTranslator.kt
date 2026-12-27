@@ -63,6 +63,7 @@ data class LocalAiDetectResult(
     val models: List<String> = emptyList(),
     val loadedModels: List<String> = emptyList(),
     val recommendedModel: String = "",
+    val discoveredHost: String = "",
     val error: String = "",
 )
 
@@ -1347,6 +1348,11 @@ class AiTranslator(
         }
 
         val formattedHost = if (':' in host && !host.startsWith("[")) "[$host]" else host
+        val discoveredHostValue = when {
+            scheme == "https" -> "$scheme://$formattedHost${if (parsedUri.port > 0) ":${parsedUri.port}" else ""}"
+            parsedUri.port > 0 && parsedUri.port != defaultPort -> "$formattedHost:${parsedUri.port}"
+            else -> host
+        }
         val portPart = when {
             parsedUri.port > 0 -> ":${parsedUri.port}"
             scheme == "https" -> ""
@@ -1465,6 +1471,7 @@ class AiTranslator(
                 running = false,
                 backend = normBackend,
                 baseUrl = baseUrl,
+                discoveredHost = "",
                 error = hint,
             )
         }
@@ -1477,9 +1484,9 @@ class AiTranslator(
         if (ordered.isEmpty()) {
             val backendTitle = if (normBackend == LOCAL_AI_BACKEND_LMSTUDIO) "LM Studio" else "Ollama"
             val emptyHint = if (normBackend == LOCAL_AI_BACKEND_LMSTUDIO) {
-                "已连接 $backendTitle，但尚未加载或发现可用模型。请在电脑端 LM Studio 中先加载一个对话模型后再重新检测。"
+                "已连接局域网 $backendTitle（$discoveredHostValue），但尚未加载或发现可用模型。请在电脑端 LM Studio 中先加载一个对话模型后再重新检测。"
             } else {
-                "已连接 $backendTitle，但尚未拉取任何模型。请先在电脑端下载模型后再重新检测。"
+                "已连接局域网 $backendTitle（$discoveredHostValue），但尚未拉取任何模型。请先在电脑端下载模型后再重新检测。"
             }
             return LocalAiDetectResult(
                 ok = false,
@@ -1489,6 +1496,7 @@ class AiTranslator(
                 models = emptyList(),
                 loadedModels = emptyList(),
                 recommendedModel = "",
+                discoveredHost = discoveredHostValue,
                 error = emptyHint,
             )
         }
@@ -1501,6 +1509,7 @@ class AiTranslator(
             models = ordered,
             loadedModels = loadedOrdered,
             recommendedModel = recommended,
+            discoveredHost = discoveredHostValue,
             error = "",
         )
     }

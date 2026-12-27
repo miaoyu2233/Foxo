@@ -1410,7 +1410,7 @@
           <li class="step-item">
             <span class="step-num">3</span>
             <div class="step-body">
-              <strong>查电脑内网 IP 并自动检测：</strong>手机与电脑连同一 Wi-Fi，电脑命令行执行 <code>ipconfig</code> 记下 Wi-Fi 的 IPv4 地址（如 <code>192.168.x.x</code>）；手机打开 <strong>设置 -&gt; 翻译源 -&gt; 本地 / 局域网</strong>，选 <strong>LM Studio</strong> 或 <strong>Ollama</strong> 填入 IP 并点 <strong>自动检测</strong>（免 API Key，自动绕过代理，仅私网允许明文 HTTP）。
+              <strong>免填 IP 一键自动扫描局域网：</strong>确保手机与电脑连接同一 Wi-Fi，打开手机端 <strong>设置 -&gt; 翻译源 -&gt; 本地 / 局域网</strong>，选 <strong>LM Studio</strong> 或 <strong>Ollama</strong> 并点 <strong>自动检测局域网</strong>（免查 <code>ipconfig</code>、免填 IP，自动发现电脑并识别模型，免 API Key，自动绕过代理且仅私网允许明文 HTTP；若跨网段或使用自定义端口，也可在输入框手动填入电脑 IP）。
             </div>
           </li>
         </ol>

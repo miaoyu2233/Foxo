@@ -101,8 +101,8 @@ val FOXO_AI_PRESETS: List<AiPreset> = listOf(
     AiPreset("百炼 Qwen-Flash", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-flash", "https://bailian.console.aliyun.com/"),
     AiPreset("百炼 Qwen-MT", "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-mt-flash", "https://bailian.console.aliyun.com/"),
     AiPreset("豆包", "https://ark.cn-beijing.volces.com/api/v3", "doubao-1-5-lite-32k", "https://console.volcengine.com/ark/region:ark+cn-beijing/apiKey"),
-    AiPreset("本地 Ollama", "http://localhost:11434/v1", "qwen2.5:7b", "https://ollama.com/download"),
     AiPreset("本地 LM Studio", "http://127.0.0.1:1234/v1", "", "https://lmstudio.ai/"),
+    AiPreset("本地 Ollama", "http://localhost:11434/v1", "qwen2.5:7b", "https://ollama.com/download"),
     AiPreset("OpenAI", "https://api.openai.com/v1", "gpt-4o-mini", "https://platform.openai.com/api-keys"),
     AiPreset("OpenRouter", "https://openrouter.ai/api/v1", "openai/gpt-4o-mini", "https://openrouter.ai/keys"),
     AiPreset("OpenCode Zen", "https://opencode.ai/zen/v1", "big-pickle", "https://opencode.ai/zen"),
@@ -201,10 +201,10 @@ const val LOCAL_AI_BACKEND_OLLAMA = "ollama"
 const val LOCAL_AI_BACKEND_LMSTUDIO = "lmstudio"
 
 fun normalizeLocalAiBackend(raw: String?): String {
-    return if (raw?.trim()?.lowercase() == LOCAL_AI_BACKEND_LMSTUDIO) {
-        LOCAL_AI_BACKEND_LMSTUDIO
-    } else {
-        LOCAL_AI_BACKEND_OLLAMA
+    return when (raw?.trim()?.lowercase()) {
+        LOCAL_AI_BACKEND_OLLAMA -> LOCAL_AI_BACKEND_OLLAMA
+        LOCAL_AI_BACKEND_LMSTUDIO -> LOCAL_AI_BACKEND_LMSTUDIO
+        else -> LOCAL_AI_BACKEND_LMSTUDIO
     }
 }
 
@@ -319,8 +319,8 @@ data class FoxoSettings(
     val motionLevel: MotionLevel = MotionLevel.COMFORT,
     val ai: AiConfig = AiConfig(),
     val aiMode: String = "cloud",
-    val localAiBackend: String = LOCAL_AI_BACKEND_OLLAMA,
-    val localAiHost: String = LOCAL_AI_DEFAULT_HOST,
+    val localAiBackend: String = LOCAL_AI_BACKEND_LMSTUDIO,
+    val localAiHost: String = "",
     val aiCloudProfile: AiCloudProfile = AiCloudProfile(),
     val activeGamePack: String = "azur_promilia",
     val packFuzzyThreshold: Int = 86,
@@ -346,7 +346,7 @@ data class FoxoSettings(
         ),
         aiMode = normalizeAiMode(aiMode),
         localAiBackend = normalizeLocalAiBackend(localAiBackend),
-        localAiHost = localAiHost.trim().ifEmpty { LOCAL_AI_DEFAULT_HOST },
+        localAiHost = localAiHost.trim(),
         packFuzzyThreshold = packFuzzyThreshold.coerceIn(50, 100),
         srcLang = normalizeSrcLang(srcLang),
         opacityPercent = opacityPercent.coerceIn(30, 80),
@@ -370,14 +370,14 @@ data class FoxoSettings(
                 aiCloudProfile
             }
             val backend = normalizeLocalAiBackend(localAiBackend)
-            val host = localAiHost.trim().ifEmpty { LOCAL_AI_DEFAULT_HOST }
+            val host = localAiHost.trim()
             copy(
                 aiMode = "local",
                 localAiBackend = backend,
                 localAiHost = host,
                 aiCloudProfile = savedCloud,
                 ai = ai.copy(
-                    baseUrl = buildLocalAiBaseUrl(backend, host),
+                    baseUrl = buildLocalAiBaseUrl(backend, host.ifEmpty { LOCAL_AI_DEFAULT_HOST }),
                     apiKey = "",
                     model = if (NetworkSecurityGuard.isLoopbackOrPrivateLanUrl(ai.baseUrl)) ai.model else "",
                 ),
@@ -470,7 +470,7 @@ data class FoxoSettings(
                     inferredLocalBackend ?: defaults.localAiBackend
                 }
                 val rawLocalHost = if (root.has("local_ai_host")) {
-                    root.optString("local_ai_host", defaults.localAiHost).trim().ifEmpty { LOCAL_AI_DEFAULT_HOST }
+                    root.optString("local_ai_host", defaults.localAiHost).trim()
                 } else if (inferredLocalBackend != null) {
                     extractLocalHostFromUrl(parsedBaseUrl)
                 } else {

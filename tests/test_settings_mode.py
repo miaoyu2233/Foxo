@@ -1243,6 +1243,7 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
                 self.app.processEvents()
 
                 self.assertIsNotNone(sp._ai_mode_seg)
+                self.assertEqual(sp._ai_mode_seg._keys, ['cloud', 'lmstudio', 'ollama'])
                 self.assertEqual(sp._ai_mode_seg.current_key(), 'cloud')
                 self.assertEqual(config['ai']['api_key'], 'sk-cloud-keep-123')
 
