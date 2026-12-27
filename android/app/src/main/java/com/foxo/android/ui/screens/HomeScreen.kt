@@ -381,6 +381,7 @@ fun HomeScreen(
                         options = listOf(
                             "ja" to strings.srcLangJa,
                             "ko" to strings.srcLangKo,
+                            "en" to strings.srcLangEn,
                         ),
                         selectedKey = FoxoSettings.normalizeSrcLang(settings.srcLang),
                         onSelect = { key ->

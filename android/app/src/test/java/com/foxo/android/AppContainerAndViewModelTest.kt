@@ -45,12 +45,17 @@ class AppContainerAndViewModelTest {
 
         vm.updatePackBuilderSrcLang("ko")
         assertEquals("ko", vm.packBuilderUiState.srcLang)
+        vm.updatePackBuilderSrcLang("en")
+        assertEquals("en", vm.packBuilderUiState.srcLang)
 
         // Switching srcLang is strictly independent of activeGamePack and translation cache
         val beforePack = vm.settingsState.activeGamePack
         vm.cacheStore.put("テスト", "测试", srcLang = "ja", destLang = "zh-CN", gamePack = beforePack)
         vm.persistAndSyncSettings(vm.settingsState.copy(srcLang = "ko"))
         assertEquals("ko", vm.settingsState.srcLang)
+        assertEquals(beforePack, vm.settingsState.activeGamePack)
+        vm.persistAndSyncSettings(vm.settingsState.copy(srcLang = "en"))
+        assertEquals("en", vm.settingsState.srcLang)
         assertEquals(beforePack, vm.settingsState.activeGamePack)
         assertEquals("测试", vm.cacheStore.get("テスト", srcLang = "ja", destLang = "zh-CN", gamePack = beforePack))
 

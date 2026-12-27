@@ -486,7 +486,7 @@ def validate_and_normalize_pack_data(
         for item in raw_entries:
             if not isinstance(item, dict):
                 continue
-            src = str(item.get('src') or item.get('ko') or item.get('jp') or item.get('original') or '').strip()
+            src = str(item.get('src') or item.get('en') or item.get('ko') or item.get('jp') or item.get('original') or '').strip()
             dst = str(item.get('dst') or item.get('zh') or item.get('translated') or '').strip()
             if not src or not dst or src == dst:
                 continue
@@ -640,9 +640,12 @@ def build_game_pack_with_ai(
                 pass
 
     src_lang_norm = str(src_lang or 'ja').strip().lower()
-    src_lang_name = 'Korean' if src_lang_norm == 'ko' else 'Japanese'
-    src_lang_short = 'KR' if src_lang_norm == 'ko' else 'JP'
-    pair_tag = 'KO-to-ZH-CN' if src_lang_norm == 'ko' else 'JP-to-ZH-CN'
+    if src_lang_norm == 'ko':
+        src_lang_name, src_lang_short, pair_tag, title_key = 'Korean', 'KR', 'KO-to-ZH-CN', 'orig_title'
+    elif src_lang_norm == 'en':
+        src_lang_name, src_lang_short, pair_tag, title_key = 'English', 'EN', 'EN-to-ZH-CN', 'orig_title'
+    else:
+        src_lang_name, src_lang_short, pair_tag, title_key = 'Japanese', 'JP', 'JP-to-ZH-CN', 'jp_title'
 
     # Stage 1: 游戏信息探测与熟悉度评估
     _emit(1, tr('正在识别游戏信息与检索官方译名来源...'))
@@ -650,7 +653,6 @@ def build_game_pack_with_ai(
         f'You are a {src_lang_name}-to-Simplified-Chinese game localization researcher building a Foxo game pack. '
         'Return ONLY a strict JSON object with no extra commentary.'
     )
-    title_key = 'orig_title' if src_lang_norm == 'ko' else 'jp_title'
     user_s1 = (
         f'Game: {gname}\n'
         f'Pair: {src_lang} -> {dest_lang}\n'
@@ -676,7 +678,9 @@ def build_game_pack_with_ai(
         return {'cancelled': True, 'partial_pack': None, 'usage': usage}
     _merge_usage(usage, u1)
 
-    orig_title = str(s1_data.get('orig_title') or s1_data.get('ko_title') or s1_data.get('jp_title') or gname).strip()
+    orig_title = str(
+        s1_data.get('orig_title') or s1_data.get('en_title') or s1_data.get('ko_title') or s1_data.get('jp_title') or gname
+    ).strip()
     zh_title = str(s1_data.get('zh_title') or gname).strip()
     display_name = zh_title if orig_title == zh_title else f'{zh_title} ({orig_title})'
     suggested_id = str(s1_data.get('suggested_id') or '').strip()
@@ -1044,8 +1048,12 @@ def update_game_pack_with_ai(
 
     # Stage 1: 联网检索游戏新版本更新内容
     src_lang_norm = str(src_lang or 'ja').strip().lower()
-    src_lang_name = 'Korean' if src_lang_norm == 'ko' else 'Japanese'
-    pair_tag = 'KO-to-ZH-CN' if src_lang_norm == 'ko' else 'JP-to-ZH-CN'
+    if src_lang_norm == 'ko':
+        src_lang_name, pair_tag = 'Korean', 'KO-to-ZH-CN'
+    elif src_lang_norm == 'en':
+        src_lang_name, pair_tag = 'English', 'EN-to-ZH-CN'
+    else:
+        src_lang_name, pair_tag = 'Japanese', 'JP-to-ZH-CN'
     _emit(1, tr('正在联网检索《{name}》近期更新内容与新增词条来源...', name=display_name))
     sys_s1 = (
         f'You are a {pair_tag} game localization researcher performing an incremental update '
@@ -1235,7 +1243,7 @@ def update_game_pack_with_ai(
         for item in s3_data['entries']:
             if not isinstance(item, dict):
                 continue
-            src = str(item.get('src') or item.get('ko') or item.get('jp') or item.get('original') or '').strip()
+            src = str(item.get('src') or item.get('en') or item.get('ko') or item.get('jp') or item.get('original') or '').strip()
             norm_k = normalize_for_match(src) or src
             if src and norm_k not in existing_entry_norms:
                 new_entries.append(item)
@@ -1497,7 +1505,8 @@ def build_external_pack_prompt(
     today = datetime.date.today().isoformat()
     ref = str(reference_text or '').strip()
 
-    src_short = 'KR' if str(src_lang or 'ja').strip().lower() == 'ko' else 'JP'
+    src_norm = str(src_lang or 'ja').strip().lower()
+    src_short = 'KR' if src_norm == 'ko' else ('EN' if src_norm == 'en' else 'JP')
     ref_block = f'\nReference / Wiki URLs:\n{ref}\n' if ref else ''
     prompt = (
         f'Use the Foxo Game Pack Builder skill to create a Foxo Game Pack for "{gname}" ({src_lang} -> {dest_lang}, translations in Simplified Chinese).\n\n'

@@ -14,6 +14,16 @@ from concurrent.futures import ThreadPoolExecutor
 
 from foxo.config import config, game_dict, get_general_dict
 
+
+def _get_general_glossary(src_lang=None):
+    eff = src_lang if src_lang is not None else config.get('src_lang', 'ja')
+    norm = str(eff or '').strip().lower()
+    if norm == 'ko':
+        return get_general_dict('ko')
+    if norm == 'en':
+        return get_general_dict('en')
+    return game_dict
+
 # ============================================================
 # HTTP Session 复用（连接池 + 禁用 Cookie 状态，保证多线程安全）
 # ============================================================
@@ -190,13 +200,6 @@ LANG_NAME_MAP = {
 # ============================================================
 # 游戏术语词典辅助（精确匹配 + 固定前缀 Prompt 注入）
 # ============================================================
-
-
-def _get_general_glossary(src_lang=None):
-    eff = src_lang if src_lang is not None else config.get('src_lang', 'ja')
-    if str(eff or '').strip().lower() == 'ko':
-        return get_general_dict('ko')
-    return game_dict
 
 
 def _lookup_glossary(text, glossary=None, allow_fuzzy=True, allow_leading_strip=True, src_lang=None):
@@ -390,12 +393,20 @@ def _get_relevant_glossary(source_texts, glossary=None, max_items=40, src_lang=N
 
 
 def _ai_ocr_rule_line(src):
-    if str(src or '').strip().lower() == 'ko':
+    norm = str(src or '').strip().lower()
+    if norm == 'ko':
         return (
             '2. Preserve real game numbers, symbols (+, -, %, /), and abbreviations (HP, MP, Lv, ATK); '
             'strip obvious leading OCR icon noise (isolated 0/9, stray punctuation, or a single unrelated symbol '
             'misread from a UI icon before a label/sentence, and 000000 garbage), and tolerate minor Korean OCR '
             'spacing or Hangul lookalike typos using Glossary terms.'
+        )
+    if norm == 'en':
+        return (
+            '2. Preserve real game numbers, symbols (+, -, %, /), and standard abbreviations (HP, MP, Lv, DPS); '
+            'strip obvious leading OCR icon noise (isolated 0/9, stray punctuation, or a single unrelated symbol '
+            'misread from a UI icon before a label/sentence, and 000000 garbage), and tolerate minor English OCR '
+            'spacing or letter lookalike typos (e.g. l/I/1, O/0) using Glossary terms.'
         )
     return (
         '2. Preserve real game numbers, symbols (+, -, %, /), and abbreviations (HP, MP, Lv, ATK); '

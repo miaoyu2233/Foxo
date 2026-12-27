@@ -845,11 +845,24 @@ def get_active_ko_rec_kind() -> str:
     return 'v5_ko_fp32'
 
 
+def get_active_en_rec_kind() -> str:
+    """返回英文模式下当前生效的 RapidOCR 识别模型类型（复用内置 PP-OCRv5 mobile）: 'v5_en_fp16' | 'v5_en_fp32' | ''"""
+    en_onnx, _ = get_japan_rec_model_paths()
+    if not en_onnx:
+        return ''
+    use_dml = bool(config.get('use_directml', True)) and is_directml_available()
+    use_fp16 = use_dml and bool(config.get('ocr_directml_fp16', True))
+    if use_fp16 and get_fp16_sibling_path(en_onnx) != en_onnx:
+        return 'v5_en_fp16'
+    return 'v5_en_fp32'
+
+
 def _get_ocr():
     global _ocr_probe_key, _v6_fp16_runtime_disabled
     with _ocr_lock:
         _ensure_ort_patched()
-        eff_src = 'ko' if str(config.get('src_lang', 'ja') or 'ja').strip().lower() == 'ko' else 'ja'
+        raw_src = str(config.get('src_lang', 'ja') or 'ja').strip().lower()
+        eff_src = raw_src if raw_src in ('ja', 'ko', 'en') else 'ja'
         use_dml = bool(config.get('use_directml', True)) and is_directml_available()
         has_v4_default = _has_bundled_rapidocr_v4_models()
         use_fp16 = use_dml and bool(config.get('ocr_directml_fp16', True))
@@ -867,6 +880,18 @@ def _get_ocr():
             det_fp16_onnx = None if v5_det_onnx else (get_det_fp16_model_path() if use_fp16 else None)
             effective_det_onnx = v5_det_onnx or det_fp16_onnx
             sig = ('ko', use_dml, effective_rec_onnx, rec_dict, effective_det_onnx, None)
+        elif eff_src == 'en':
+            use_jp = False
+            ui_rec = None
+            probe_key = ('en', use_dml, use_fp16, has_v4_default)
+            if _state.ocr_model is not None and _ocr_probe_key == probe_key:
+                return _state.ocr_model
+            rec_onnx, rec_dict = get_japan_rec_model_paths()
+            v5_det_onnx = get_v5_det_model_path()
+            effective_rec_onnx = get_fp16_sibling_path(rec_onnx) if (use_fp16 and rec_onnx) else rec_onnx
+            det_fp16_onnx = None if v5_det_onnx else (get_det_fp16_model_path() if use_fp16 else None)
+            effective_det_onnx = v5_det_onnx or det_fp16_onnx
+            sig = ('en', use_dml, effective_rec_onnx, rec_dict, effective_det_onnx, None)
         else:
             use_jp = bool(config.get('ocr_rapid_jp_model', True)) or (not has_v4_default)
             # 可选识别器可能随源语言、模型选择、DirectML 状态或校验结果改变。
@@ -1046,6 +1071,11 @@ def _should_use_winrt(src_lang):
                 and config.get('use_directml', True)
                 and is_directml_available()
                 and is_korean_rec_model_ready()):
+            return False
+        if (src_lang == 'en'
+                and config.get('use_directml', True)
+                and is_directml_available()
+                and is_japan_rec_model_ready()):
             return False
     if not _HAS_WINRT_OCR or _winrt_ocr is None:
         return False
@@ -2198,7 +2228,7 @@ class TranslationWorker(QThread):
                               [max(xs), max(ys)], [min(xs), max(ys)]]
                 sep = '' if self.src_lang in ('ja', 'zh-CN') else ' '
                 merged_text = sep.join(all_texts)
-                if self.src_lang in ('ja', 'ko', 'auto'):
+                if self.src_lang in ('ja', 'ko', 'en', 'auto'):
                     merged_text = _strip_leading_geom_icon(merged_text)
                 line_hs = [
                     max(1.0, float(max(p[1] for p in b) - min(p[1] for p in b)))
@@ -2211,7 +2241,7 @@ class TranslationWorker(QThread):
                 merged = _merge_lines_into_paragraphs(to_translate, src_lang=self.src_lang)
                 to_translate = []
                 for m_box, m_text, indices in merged:
-                    if self.src_lang in ('ja', 'ko', 'auto'):
+                    if self.src_lang in ('ja', 'ko', 'en', 'auto'):
                         m_text = _strip_leading_geom_icon(m_text)
                     to_translate.append((m_box, m_text))
                     line_hs = [

@@ -378,10 +378,21 @@ class PackBuilder(
         }
 
         val srcLang = FoxoSettings.normalizeSrcLang(srcLangOverride ?: settings.srcLang)
-        val isKorean = srcLang == "ko"
-        val srcLangName = if (isKorean) "Korean" else "Japanese"
-        val srcLangShort = if (isKorean) "KR" else "JP"
-        val titleFieldKey = if (isKorean) "ko_title" else "jp_title"
+        val srcLangName = when (srcLang) {
+            "ko" -> "Korean"
+            "en" -> "English"
+            else -> "Japanese"
+        }
+        val srcLangShort = when (srcLang) {
+            "ko" -> "KR"
+            "en" -> "EN"
+            else -> "JP"
+        }
+        val titleFieldKey = when (srcLang) {
+            "ko" -> "ko_title"
+            "en" -> "en_title"
+            else -> "jp_title"
+        }
         val destLang = settings.destLang.ifBlank { "zh-CN" }
         val tierKey = if (tier.trim().lowercase() == "standard") "standard" else "core"
         val totalSteps = if (tierKey == "standard") 4 else 3
@@ -430,6 +441,7 @@ class PackBuilder(
             .ifEmpty { s1Data.optString("orig_title", "").trim() }
             .ifEmpty { s1Data.optString("jp_title", "").trim() }
             .ifEmpty { s1Data.optString("ko_title", "").trim() }
+            .ifEmpty { s1Data.optString("en_title", "").trim() }
             .ifEmpty { gname }
         val zhTitle = s1Data.optString("zh_title", "").trim().ifEmpty { gname }
         val displayName = if (origTitle == zhTitle) zhTitle else "$zhTitle ($origTitle)"
@@ -817,9 +829,17 @@ class PackBuilder(
 
         // Stage 1: Search recent updates & missing sources
         emit(1, PackBuildStage.UPD_S1_SEARCH)
-        val isKorean = srcLang.equals("ko", ignoreCase = true)
-        val srcLangName = if (isKorean) "Korean" else "Japanese"
-        val srcLangShort = if (isKorean) "KR" else "JP"
+        val normalizedUpdSrcLang = FoxoSettings.normalizeSrcLang(srcLang)
+        val srcLangName = when (normalizedUpdSrcLang) {
+            "ko" -> "Korean"
+            "en" -> "English"
+            else -> "Japanese"
+        }
+        val srcLangShort = when (normalizedUpdSrcLang) {
+            "ko" -> "KR"
+            "en" -> "EN"
+            else -> "JP"
+        }
         val sysS1 =
             "You are a $srcLangShort-to-ZH-CN game localization researcher performing an incremental update " +
                 "for an existing Foxo Game Pack. Return ONLY strict JSON."
@@ -1462,7 +1482,9 @@ class PackBuilder(
                     val src = (item.optString("src", "").ifBlank {
                         item.optString("jp", "").ifBlank {
                             item.optString("ko", "").ifBlank {
-                                item.optString("kr", "").ifBlank { item.optString("original", "") }
+                                item.optString("kr", "").ifBlank {
+                                    item.optString("en", "").ifBlank { item.optString("original", "") }
+                                }
                             }
                         }
                     }).trim()

@@ -209,7 +209,7 @@ def _split_dense_horizontal_box(box, text, conf, word_boxes, words, src_lang='ja
     for bi in range(len(bounds) - 1):
         s0, s1 = bounds[bi], bounds[bi + 1]
         seg_toks = tokens[s0:s1]
-        if src_lang == 'ko':
+        if src_lang in ('ko', 'en'):
             seg_parts = []
             for ti, tok in enumerate(seg_toks):
                 if ti > 0 and tok[3]:
@@ -584,20 +584,21 @@ def _merge_same_row_fragments(boxes_texts, src_lang='ja'):
                 cur_t = it['text'].strip()
                 is_cont = bool(_re_row_cont_start.match(cur_t))
                 if not is_cont:
-                    gloss_btn_gap = max(6.0, max_h * 0.42) if src_lang == 'ko' else max(3.0, max_h * 0.15)
-                    combined_ko_hit = (
-                        src_lang == 'ko'
-                        and lookup_glossary_fast(f'{prev_t} {cur_t}', allow_leading_strip=False, src_lang='ko') is not None
+                    space_sep_lang = src_lang in ('ko', 'en')
+                    gloss_btn_gap = max(6.0, max_h * 0.42) if space_sep_lang else max(3.0, max_h * 0.15)
+                    combined_space_hit = (
+                        space_sep_lang
+                        and lookup_glossary_fast(f'{prev_t} {cur_t}', allow_leading_strip=False, src_lang=src_lang) is not None
                     )
-                    if (not combined_ko_hit
+                    if (not combined_space_hit
                             and gap_x >= gloss_btn_gap
                             and len(prev_t) <= 6 and len(cur_t) <= 6
                             and (lookup_glossary_fast(prev_t, allow_leading_strip=False, src_lang=src_lang) is not None
                                  or lookup_glossary_fast(cur_t, allow_leading_strip=False, src_lang=src_lang) is not None)):
                         continue
                     # 两个相邻短 UI 按钮（2~4 字且非假名/标点续接）即使无词库包也不得跨空隙误合
-                    short_btn_gap = max(6.0, max_h * 0.42) if src_lang == 'ko' else max(3.5, max_h * 0.18)
-                    if (not combined_ko_hit
+                    short_btn_gap = max(6.0, max_h * 0.42) if space_sep_lang else max(3.5, max_h * 0.18)
+                    if (not combined_space_hit
                             and gap_x >= short_btn_gap
                             and 2 <= len(prev_t) <= 4 and 2 <= len(cur_t) <= 4):
                         continue
@@ -606,13 +607,13 @@ def _merge_same_row_fragments(boxes_texts, src_lang='ja'):
                 cur_t = it['text'].strip()
                 is_cont = bool(_re_row_cont_start.match(cur_t))
                 if not is_cont:
-                    if src_lang != 'ko' and len(prev_t) <= 6 and lookup_glossary_fast(prev_t, allow_leading_strip=False, src_lang=src_lang) is not None:
+                    if src_lang not in ('ko', 'en') and len(prev_t) <= 6 and lookup_glossary_fast(prev_t, allow_leading_strip=False, src_lang=src_lang) is not None:
                         continue
-                    if src_lang != 'ko' and len(prev_t) <= 6 and len(cur_t) <= 6:
+                    if src_lang not in ('ko', 'en') and len(prev_t) <= 6 and len(cur_t) <= 6:
                         continue
                     if prev_t and prev_t[-1] in '。！？.!?」』】':
                         continue
-                    if src_lang != 'ko' and len(prev_t) < 8:
+                    if src_lang not in ('ko', 'en') and len(prev_t) < 8:
                         continue
                 elif prev_t and prev_t[-1] in '。！？.!?」』】' and cur_t and cur_t[0] not in '。、，．！？!?,.;:：；)）]】%％(（':
                     continue
@@ -631,7 +632,7 @@ def _merge_same_row_fragments(boxes_texts, src_lang='ja'):
                 and ord(prev_t[-1]) < 128 and prev_t[-1].isalnum()
                 and ord(cur_t[0]) < 128 and cur_t[0].isalnum()
             )
-            if (not need_space and src_lang == 'ko' and prev_t and cur_t
+            if (not need_space and src_lang in ('ko', 'en') and prev_t and cur_t
                     and gap_x > max(1.5, min_h_join * 0.12)
                     and prev_t[-1] not in _LEADING_SPACE_PUNCT
                     and cur_t[0] not in _TRAILING_SPACE_PUNCT):
@@ -897,13 +898,13 @@ def _merge_lines_into_paragraphs(boxes_texts, src_lang=None):
                         and ord(prev_t[-1]) < 128 and prev_t[-1].isalnum()
                         and ord(t[0]) < 128 and t[0].isalnum()
                     )
-                    ko_join = (
+                    space_lang_join = (
                         prev_t and t
-                        and (src_lang == 'ko' or (_re_korean.search(prev_t[-1]) and _re_korean.search(t[0])))
+                        and (src_lang in ('ko', 'en') or (_re_korean.search(prev_t[-1]) and _re_korean.search(t[0])))
                         and prev_t[-1] not in _LEADING_SPACE_PUNCT
                         and t[0] not in _TRAILING_SPACE_PUNCT
                     )
-                    if ascii_join or ko_join:
+                    if ascii_join or space_lang_join:
                         parts.append(' ' + t)
                     else:
                         parts.append(t)

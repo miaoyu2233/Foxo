@@ -34,13 +34,13 @@ class PpOcrV5Engine private constructor(
     private var ctcFilter: JaCtcFilter = initialCtcFilter
 
     private fun ensureRecSessionForLang(srcLang: String) {
-        val targetLang = normalizeRecLang(srcLang)
-        if (targetLang == activeRecLang) return
+        val targetModelKey = recModelKeyForLang(srcLang)
+        if (targetModelKey == activeRecLang) return
         val (nextSession, nextFilter) = loadRecResources(
             appCtx = appCtx,
             modelsDir = modelsDir,
             env = env,
-            recLang = targetLang,
+            recModelKey = targetModelKey,
             maxOrtThreads = maxOrtThreads,
             tryNnapi = tryNnapi,
         )
@@ -48,7 +48,7 @@ class PpOcrV5Engine private constructor(
         recSession = nextSession
         recInputName = nextSession.inputNames.first()
         ctcFilter = nextFilter
-        activeRecLang = targetLang
+        activeRecLang = targetModelKey
         try {
             oldSession.close()
         } catch (_: Exception) {
@@ -414,7 +414,17 @@ class PpOcrV5Engine private constructor(
         private val WIDE_BUCKETS = intArrayOf(896, 1152, 1536)
 
         fun normalizeRecLang(srcLang: String?): String {
-            return if (srcLang?.trim().equals("ko", ignoreCase = true)) "ko" else "ja"
+            return when (srcLang?.trim()?.lowercase()) {
+                "ko" -> "ko"
+                "en" -> "en"
+                else -> "ja"
+            }
+        }
+
+        // Underlying ONNX model family key: "en" reuses the bundled ch_PP-OCRv5_rec_mobile_fp16.onnx
+        // session without reloading; JaCtcFilter.decodeGreedy skips the cp932 mask whenever srcLang != "ja".
+        fun recModelKeyForLang(srcLang: String?): String {
+            return if (normalizeRecLang(srcLang) == "ko") "ko" else "ja_en"
         }
 
         fun recModelAssetForLang(srcLang: String?): Pair<String, String> {
@@ -443,7 +453,7 @@ class PpOcrV5Engine private constructor(
             val appCtx = context.applicationContext
             val modelsDir = File(appCtx.filesDir, "models/ocr").apply { mkdirs() }
             val detFile = ensureAssetFile(appCtx, "models/ocr/$DET_MODEL_FILENAME", File(modelsDir, DET_MODEL_FILENAME))
-            val recLang = normalizeRecLang(initialSrcLang)
+            val recModelKey = recModelKeyForLang(initialSrcLang)
 
             val env = OrtEnvironment.getEnvironment()
             val detSession = createSession(env, detFile.absolutePath, maxOrtThreads, tryNnapi)
@@ -452,7 +462,7 @@ class PpOcrV5Engine private constructor(
                     appCtx = appCtx,
                     modelsDir = modelsDir,
                     env = env,
-                    recLang = recLang,
+                    recModelKey = recModelKey,
                     maxOrtThreads = maxOrtThreads,
                     tryNnapi = tryNnapi,
                 )
@@ -470,7 +480,7 @@ class PpOcrV5Engine private constructor(
                 detSession = detSession,
                 maxOrtThreads = maxOrtThreads,
                 tryNnapi = tryNnapi,
-                initialRecLang = recLang,
+                initialRecLang = recModelKey,
                 initialRecSession = recSession,
                 initialCtcFilter = ctcFilter,
             )
@@ -480,15 +490,18 @@ class PpOcrV5Engine private constructor(
             appCtx: Context,
             modelsDir: File,
             env: OrtEnvironment,
-            recLang: String,
+            recModelKey: String,
             maxOrtThreads: Int,
             tryNnapi: Boolean,
         ): Pair<OrtSession, JaCtcFilter> {
-            val (recFileName, dictFileName) = recModelAssetForLang(recLang)
+            val isKo = recModelKey == "ko"
+            val recFileName = if (isKo) KO_REC_MODEL_FILENAME else JA_REC_MODEL_FILENAME
+            val dictFileName = if (isKo) KO_DICT_FILENAME else JA_DICT_FILENAME
             val recFile = ensureAssetFile(appCtx, "models/ocr/$recFileName", File(modelsDir, recFileName))
             val dictText = appCtx.assets.open("models/ocr/$dictFileName").bufferedReader(Charsets.UTF_8).use { it.readText() }
             val recSession = createSession(env, recFile.absolutePath, maxOrtThreads, tryNnapi)
-            val filter = JaCtcFilter.fromRawDictText(dictText, applyJaMask = (recLang != "ko"))
+            // Keep cp932 mask built only for the shared ja/en dict; decodeGreedy applies it ONLY when srcLang == "ja".
+            val filter = JaCtcFilter.fromRawDictText(dictText, applyJaMask = !isKo)
             return recSession to filter
         }
 

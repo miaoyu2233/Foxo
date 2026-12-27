@@ -32,7 +32,8 @@ PACK_BUILDER_SKILL_FILE = os.path.join(SKILLS_DIR, 'foxo-game-pack-builder', 'SK
 CONFIG_FILE = os.path.join(APP_DIR, 'config.json')
 DEFAULT_DICT_FILE = os.path.join(DATA_DIR, 'game_dict.json')
 GAME_DICT_KO_FILE = os.path.join(DATA_DIR, 'game_dict_ko.json')
-SUPPORTED_SRC_LANGS = ('ja', 'ko')
+GAME_DICT_EN_FILE = os.path.join(DATA_DIR, 'game_dict_en.json')
+SUPPORTED_SRC_LANGS = ('ja', 'ko', 'en')
 
 
 def _ensure_user_data_seeded():
@@ -386,10 +387,30 @@ def save_game_dict_ko(d):
     _atomic_write_json(GAME_DICT_KO_FILE, d)
 
 
+def load_game_dict_en():
+    if os.path.exists(GAME_DICT_EN_FILE):
+        try:
+            with open(GAME_DICT_EN_FILE, 'r', encoding='utf-8') as f:
+                data = json.load(f)
+                if isinstance(data, dict):
+                    return data
+        except Exception:
+            pass
+    return {}
+
+
+def save_game_dict_en(d):
+    os.makedirs(DATA_DIR, exist_ok=True)
+    _atomic_write_json(GAME_DICT_EN_FILE, d)
+
+
 def get_general_dict(src_lang=None):
     eff = src_lang if src_lang is not None else config.get('src_lang', 'ja')
-    if str(eff or '').strip().lower() == 'ko':
+    norm = str(eff or '').strip().lower()
+    if norm == 'ko':
         return game_dict_ko
+    if norm == 'en':
+        return game_dict_en
     return game_dict
 
 
@@ -400,3 +421,4 @@ def get_general_dict(src_lang=None):
 config = load_config()
 game_dict = load_game_dict()
 game_dict_ko = load_game_dict_ko()
+game_dict_en = load_game_dict_en()

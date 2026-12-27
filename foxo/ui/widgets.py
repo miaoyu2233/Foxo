@@ -5977,10 +5977,12 @@ class _SrcLangDropdownPopup(QWidget):
                 w.setParent(None)
                 w.deleteLater()
 
-        cur = 'ko' if str(active_lang or '').strip().lower() == 'ko' else 'ja'
+        raw = str(active_lang or '').strip().lower()
+        cur = raw if raw in ('ja', 'ko', 'en') else 'ja'
         for code, title, sub in (
             ('ja', tr('日语 JA'), tr('日语 -> 简体中文')),
             ('ko', tr('韩语 KO'), tr('韩语 -> 简体中文')),
+            ('en', tr('英语 EN'), tr('英语 -> 简体中文')),
         ):
             row = _GamePackMenuRow(code, title, sub, selected=(code == cur), parent=self._list_container)
             row.clicked.connect(lambda _checked=False, target=code: self._on_pick(target))
@@ -6072,13 +6074,19 @@ class SrcLangDropdownButton(QAbstractButton):
         return self._lang
 
     def set_current_lang(self, lang_key: str):
-        norm = 'ko' if str(lang_key or '').strip().lower() == 'ko' else 'ja'
+        raw = str(lang_key or '').strip().lower()
+        norm = raw if raw in ('ja', 'ko', 'en') else 'ja'
         self._lang = norm
         self.refresh_text()
 
     def refresh_text(self):
         from foxo.i18n import tr
-        self._src_label = tr('韩语 KO') if self._lang == 'ko' else tr('日语 JA')
+        if self._lang == 'ko':
+            self._src_label = tr('韩语 KO')
+        elif self._lang == 'en':
+            self._src_label = tr('英语 EN')
+        else:
+            self._src_label = tr('日语 JA')
         self._dest_label = tr('简体中文 ZH')
         self.setFixedWidth(self.sizeHint().width())
         self.updateGeometry()

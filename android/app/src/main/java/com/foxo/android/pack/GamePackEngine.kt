@@ -22,6 +22,7 @@ private val RE_REAL_JA_CHAR = Regex(
     """[\u3040-\u3096\u30A1-\u30FA\u31F0-\u31FF\uFF66-\uFF9D\u4E00-\u9FFF\u3400-\u4DBF]"""
 )
 private val RE_HANGUL = Regex("""[\uAC00-\uD7AF\u1100-\u11FF]""")
+private val RE_ASCII_ALPHA = Regex("""[a-zA-Z]""")
 
 private val VALID_JA_LEADING_PREFIXES: Set<Char> = (
     "総全大中小超極真偽未非無不反再初各毎自敵他現元前後上下左右内外高低強弱" +
@@ -38,8 +39,13 @@ private val RE_SET_BONUS_PREFIX_KO = Regex(
     """^[・•·●○◆◇■□\-ー\s]*(\d+)\s*세트(?:\s*효과)?\s*[:：]\s*(.+)$""",
     RegexOption.DOT_MATCHES_ALL,
 )
+private val RE_SET_BONUS_PREFIX_EN = Regex(
+    """^[・•·●○◆◇■□\-ー\s]*(\d+)[\-\s]*(?:(?:pc|pcs|piece|pieces)(?:\s+set)?|set)(?:\s+bonus|\s+effect)?\s*[:：]\s*(.+)$""",
+    setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE),
+)
 private val RE_SET_BONUS_LINE = Regex(
-    """^\s*[・•·●○◆◇■□\-ー]?\s*\d+\s*(?:点?\s*セット(?:効果)?|세트(?:\s*효과)?)\s*[:：]"""
+    """^\s*[・•·●○◆◇■□\-ー]?\s*\d+\s*(?:点?\s*セット(?:効果)?|세트(?:\s*효과)?|[\-\s]*(?:(?:pc|pcs|piece|pieces)(?:\s+set)?|set)(?:\s+bonus|\s+effect)?)\s*[:：]""",
+    RegexOption.IGNORE_CASE,
 )
 private val RE_ENHANCE_OR_STAT_SUFFIX = Regex("""^(.+?)\s*[+＋]\s*(\d+(?:\.\d+)?[%％]?)\s*$""")
 private val RE_LEVEL_SUFFIX = Regex("""^(.+?)\s+(Lv\.?\s*\d+)\s*$""", RegexOption.IGNORE_CASE)
@@ -86,6 +92,15 @@ fun stripLeadingIconNoiseCandidate(text: String?, srcLang: String = "ja"): Strin
         val tail = stripped.substring(1).trimStart()
         if (tail.length < 2) return null
         if (RE_HANGUL.findAll(tail).count() < 2) return null
+        return tail
+    }
+    if (srcLang.equals("en", ignoreCase = true)) {
+        if (stripped.length < 3) return null
+        val first = stripped[0]
+        if (!isSafeLeadingIconNoiseChar(first)) return null
+        val tail = stripped.substring(1).trimStart()
+        if (tail.length < 2) return null
+        if (RE_ASCII_ALPHA.findAll(tail).count() < 2) return null
         return tail
     }
     if (stripped.length < 4) return null
@@ -666,7 +681,9 @@ class GamePack(
         matchEntry(text, fuzzyThreshold = fuzzyThreshold, allowFuzzy = allowFuzzy)?.let { return it }
 
         val stripped = text.trim()
-        val setMatch = RE_SET_BONUS_PREFIX.matchEntire(stripped) ?: RE_SET_BONUS_PREFIX_KO.matchEntire(stripped)
+        val setMatch = RE_SET_BONUS_PREFIX.matchEntire(stripped)
+            ?: RE_SET_BONUS_PREFIX_KO.matchEntire(stripped)
+            ?: RE_SET_BONUS_PREFIX_EN.matchEntire(stripped)
         setMatch?.let { m ->
             val setNum = m.groupValues[1]
             val body = m.groupValues[2].trim()
@@ -892,6 +909,7 @@ class GamePackManager private constructor(
         val packs: Map<String, GamePack>,
         val gameDictJa: Map<String, String>,
         val gameDictKo: Map<String, String> = emptyMap(),
+        val gameDictEn: Map<String, String> = emptyMap(),
     )
 
     private val lock = Any()
@@ -900,6 +918,8 @@ class GamePackManager private constructor(
     private val builtInPacksCache = LinkedHashMap<String, GamePack>()
     private var gameDictJa: Map<String, String> = emptyMap()
     private var gameDictKo: Map<String, String> = emptyMap()
+    private var gameDictEn: Map<String, String> = emptyMap()
+    private var gameDictEnLower: Map<String, String> = emptyMap()
 
     init {
         reload()
@@ -921,6 +941,13 @@ class GamePackManager private constructor(
                         }
                     }
             }
+            val enLower = LinkedHashMap<String, String>(assets.gameDictEn.size)
+            for ((k, v) in assets.gameDictEn) {
+                val low = k.trim().lowercase()
+                if (low.isNotEmpty() && !enLower.containsKey(low)) {
+                    enLower[low] = v
+                }
+            }
             synchronized(lock) {
                 builtInPacksCache.clear()
                 builtInPacksCache.putAll(builtInPacks)
@@ -928,6 +955,8 @@ class GamePackManager private constructor(
                 packs.putAll(merged)
                 gameDictJa = assets.gameDictJa
                 gameDictKo = assets.gameDictKo
+                gameDictEn = assets.gameDictEn
+                gameDictEnLower = enLower
             }
         }
     }
@@ -995,10 +1024,10 @@ class GamePackManager private constructor(
     }
 
     fun getGeneralDict(srcLang: String = "ja"): Map<String, String> = synchronized(lock) {
-        if (srcLang.trim().equals("ko", ignoreCase = true)) {
-            gameDictKo
-        } else {
-            gameDictJa
+        when (srcLang.trim().lowercase()) {
+            "ko" -> gameDictKo
+            "en" -> gameDictEn
+            else -> gameDictJa
         }
     }
 
@@ -1018,7 +1047,11 @@ class GamePackManager private constructor(
                 combined.putAll(pack.terms)
             }
         }
-        val generalDict = if (targetLang == "ko") gameDictKo else gameDictJa
+        val generalDict = when (targetLang) {
+            "ko" -> gameDictKo
+            "en" -> gameDictEn
+            else -> gameDictJa
+        }
         for ((k, v) in generalDict) {
             if (!combined.containsKey(k)) {
                 combined[k] = v
@@ -1048,11 +1081,20 @@ class GamePackManager private constructor(
             if (hit != null) return hit
         }
 
-        val dict = getGeneralDict(targetLang)
+        val (dict, enLower) = synchronized(lock) {
+            val d = when (targetLang) {
+                "ko" -> gameDictKo
+                "en" -> gameDictEn
+                else -> gameDictJa
+            }
+            d to gameDictEnLower
+        }
         if (dict.isEmpty()) return null
         val key = text.trim()
         dict[key]?.let { return it }
-        if (isAsciiOnly(key)) {
+        if (targetLang == "en") {
+            enLower[key.lowercase()]?.let { return it }
+        } else if (isAsciiOnly(key)) {
             val low = key.lowercase()
             for ((k, v) in dict) {
                 if (isAsciiOnly(k) && k.lowercase() == low) return v
@@ -1060,8 +1102,11 @@ class GamePackManager private constructor(
         }
         if (allowLeadingStrip) {
             val tail = stripLeadingIconNoiseCandidate(key, srcLang = targetLang)
-            if (tail != null && dict.containsKey(tail)) {
-                return dict[tail]
+            if (tail != null) {
+                dict[tail]?.let { return it }
+                if (targetLang == "en") {
+                    enLower[tail.lowercase()]?.let { return it }
+                }
             }
         }
         return null
@@ -1237,7 +1282,7 @@ class GamePackManager private constructor(
         if (lines.isEmpty()) return 0
 
         val headers = parseDelimitedRow(lines[0], delimiter).map { it.trim().lowercase() }
-        val srcCol = headers.indexOfFirst { it in listOf("src", "jp", "ko", "kr", "original") }
+        val srcCol = headers.indexOfFirst { it in listOf("src", "jp", "ko", "kr", "en", "original") }
         val dstCol = headers.indexOfFirst { it in listOf("dst", "zh", "translated") }
         if (srcCol < 0 || dstCol < 0) return 0
         val catCol = headers.indexOf("category")
@@ -1306,10 +1351,17 @@ class GamePackManager private constructor(
                     } catch (_: Exception) {
                         emptyMap()
                     }
+                    val dictEn = try {
+                        val json = am.open("data/game_dict_en.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+                        parseGameDictJson(json)
+                    } catch (_: Exception) {
+                        emptyMap()
+                    }
                     BuiltInPackAssets(
                         packs = assetPacks,
                         gameDictJa = dictJa,
                         gameDictKo = dictKo,
+                        gameDictEn = dictEn,
                     )
                 },
                 userPacksDir = userDir,
@@ -1321,6 +1373,7 @@ class GamePackManager private constructor(
             gameDict: Map<String, String> = emptyMap(),
             userPacksDir: File? = null,
             gameDictKo: Map<String, String> = emptyMap(),
+            gameDictEn: Map<String, String> = emptyMap(),
         ): GamePackManager {
             return GamePackManager(
                 builtInLoader = {
@@ -1328,6 +1381,7 @@ class GamePackManager private constructor(
                         packs = LinkedHashMap(packs),
                         gameDictJa = LinkedHashMap(gameDict),
                         gameDictKo = LinkedHashMap(gameDictKo),
+                        gameDictEn = LinkedHashMap(gameDictEn),
                     )
                 },
                 userPacksDir = userPacksDir,
@@ -1355,7 +1409,9 @@ class GamePackManager private constructor(
                 val src = (item.optString("src", "").ifBlank {
                     item.optString("jp", "").ifBlank {
                         item.optString("ko", "").ifBlank {
-                            item.optString("kr", "").ifBlank { item.optString("original", "") }
+                            item.optString("kr", "").ifBlank {
+                                item.optString("en", "").ifBlank { item.optString("original", "") }
+                            }
                         }
                     }
                 }).trim()

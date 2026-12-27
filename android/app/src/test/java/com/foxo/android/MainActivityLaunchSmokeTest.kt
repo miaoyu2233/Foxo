@@ -66,8 +66,10 @@ class MainActivityLaunchSmokeTest {
         findFirstMatchingNode("全屏模式", "Fullscreen").performScrollTo().performClick()
         composeRule.waitForIdle()
 
-        // Exercise HomeScreen source language switching (ja <-> ko)
+        // Exercise HomeScreen source language switching (ja <-> ko <-> en)
         findFirstMatchingNode("韩语", "Korean").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        findFirstMatchingNode("英语", "English").performScrollTo().performClick()
         composeRule.waitForIdle()
         findFirstMatchingNode("日语", "Japanese").performScrollTo().performClick()
         composeRule.waitForIdle()
@@ -119,6 +121,8 @@ class MainActivityLaunchSmokeTest {
         findFirstMatchingNode("AI 制作专属词库包", "AI Game Pack Builder").performScrollTo().assertIsDisplayed()
         findFirstMatchingNode("源语言", "Source Language").performScrollTo().assertIsDisplayed()
         findFirstMatchingNode("韩语", "Korean").performScrollTo().performClick()
+        composeRule.waitForIdle()
+        findFirstMatchingNode("英语", "English").performScrollTo().performClick()
         composeRule.waitForIdle()
         assertTrue(
             "Android Packs screen must not contain external AI coding tool prompts",

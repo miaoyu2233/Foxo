@@ -359,4 +359,27 @@ class AiTranslatorTest {
         assertEquals("生命值", hits["HP"])
         assertFalse(hits.containsKey("미등장"))
     }
+
+    @Test
+    fun englishPromptAndAsciiWordBoundaryGlossaryWorkCleanly() {
+        val enPrompt = AiPromptBuilder.buildStaticSystemPrompt("en", "zh-CN", isBatch = true)
+        assertTrue(enPrompt.contains("English"))
+        assertTrue(enPrompt.contains("Simplified Chinese"))
+        assertTrue(enPrompt.contains("l/I/1"))
+        assertFalse(enPrompt.contains("キポ"))
+
+        val pool = mapOf(
+            "Critical Rate" to "暴击率",
+            "ATK" to "攻击力",
+            "Unused Term" to "未出现",
+        )
+        val hits = GlossaryScanner.getRelevantGlossary(
+            sourceTexts = listOf("CRITICAL RATE +15% and atk boost"),
+            termPool = pool,
+            maxItems = 40,
+        ).toMap()
+        assertEquals("暴击率", hits["Critical Rate"])
+        assertEquals("攻击力", hits["ATK"])
+        assertFalse(hits.containsKey("Unused Term"))
+    }
 }

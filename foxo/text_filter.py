@@ -30,6 +30,9 @@ _re_lead_icon_punct = re.compile(
 _re_lead_icon_punct_ko = re.compile(
     r'^[・•·,，.。、:：*＊?？+＋=＝~～\-ー―\)）]+\s*(?=[\uAC00-\uD7AF\u1100-\u11FF])'
 )
+_re_lead_icon_punct_en = re.compile(
+    r'^[・•·,，.。、:：*＊?？+＋=＝~～\-ー―\)）]+\s*(?=[A-Za-z])'
+)
 _LEAD_GEOM_ICON_CHARS = frozenset('●○◆◇■□▲△▼▽★☆✦✧❖▶▷►▻▸◂◀◁◎〇')
 _re_ja_counter = re.compile(
     r'^(?:セット|回|日|個|ヶ|ヵ|つ|種|体|枚|人|名|位|章|話|幕|節|層|階|段|級|等|星|連|'
@@ -218,7 +221,11 @@ def _strip_leading_geom_icon(text):
     s = str(text or '').strip()
     if len(s) >= 2 and s[0] in _LEAD_GEOM_ICON_CHARS and s[-1] != s[0]:
         after_geom = s[1:].lstrip()
-        if after_geom and (_re_japanese_full.match(after_geom[0]) or _re_korean.match(after_geom[0])):
+        if after_geom and (
+            _re_japanese_full.match(after_geom[0])
+            or _re_korean.match(after_geom[0])
+            or _re_english.match(after_geom[0])
+        ):
             return after_geom
     return s
 
@@ -253,6 +260,14 @@ def _clean_ocr_text(text, src_lang='ja', strip_leading_geom=True):
         if strip_leading_geom:
             s = _strip_leading_geom_icon(s)
         s = _re_lead_icon_punct_ko.sub('', s).strip()
+    elif src_lang == 'en':
+        if len(s) >= 2 and s[0] in ('"', "'") and s[0] not in s[1:]:
+            after_quote = s[1:].lstrip()
+            if after_quote and _re_english.match(after_quote[0]):
+                s = after_quote
+        if strip_leading_geom:
+            s = _strip_leading_geom_icon(s)
+        s = _re_lead_icon_punct_en.sub('', s).strip()
     return s
 
 
@@ -359,6 +374,23 @@ def _should_translate(text, src_lang, dest_lang):
         if ko_count == 0:
             return False
         if dest_count > 0 and dest_count >= max(1, ko_count):
+            return False
+        return True
+
+    # 特判：英文 → 中文（保留常见短 UI 词、技能与数值标签，过滤纯数字/噪点/中文）
+    if src_lang == 'en' and dest_lang == 'zh-CN':
+        if lookup_glossary_fast(stripped, src_lang='en') is not None:
+            return True
+        if _re_zero_run.search(stripped) or len(_re_iso_zero.findall(stripped)) >= 3:
+            return False
+        en_count = len(_re_english.findall(stripped))
+        dest_count = _count_lang_chars(stripped, dest_lang)
+        if en_count < 2:
+            return False
+        if dest_count > 0 and dest_count >= max(1, en_count):
+            return False
+        dig = sum(ch.isdigit() for ch in stripped)
+        if dig >= 8 and en_count <= 3:
             return False
         return True
 

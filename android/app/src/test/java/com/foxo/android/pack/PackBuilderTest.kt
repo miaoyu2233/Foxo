@@ -948,4 +948,74 @@ class PackBuilderTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun buildEnglishPackUsesEnglishPromptsAndSavesEnSrcLang() {
+        val tempDir = Files.createTempDirectory("foxo_builder_en").toFile()
+        try {
+            val responses = listOf(
+                200 to chatResponse(
+                    JSONObject()
+                        .put("en_title", "Baldur's Gate 3")
+                        .put("zh_title", "博德之门3")
+                        .put("suggested_id", "baldurs_gate_3")
+                        .put("genre", "CRPG")
+                        .put("archetype", "rpg_action")
+                        .put("familiarity", "high")
+                        .put("sources", JSONArray().put("https://bg3.wiki/"))
+                        .put("description", "博德之门3英文核心术语与直替词库"),
+                ),
+                200 to chatResponse(
+                    JSONObject().put(
+                        "terms",
+                        JSONObject()
+                            .put("Shadowheart", "影心")
+                            .put("Long Rest", "长休"),
+                    ),
+                ),
+                200 to chatResponse(
+                    JSONObject().put(
+                        "entries",
+                        JSONArray()
+                            .put(JSONObject().put("category", "ui").put("title", "开始").put("src", "New Game").put("dst", "新游戏"))
+                            .put(JSONObject().put("category", "skill").put("title", "增益").put("src", "Increases Attack by {0}%").put("dst", "攻击力提升{0}%")),
+                    ),
+                ),
+            )
+            val (client, recorded) = buildMockClient { idx, _ -> responses[idx] }
+            val mgr = GamePackManager.fromRawPacks(emptyMap(), emptyMap(), userPacksDir = tempDir)
+            val settings = FoxoSettings(
+                language = "zh",
+                srcLang = "ja",
+                translationMode = TranslationMode.ONLINE,
+                ai = AiConfig("https://api.deepseek.com/v1", "sk-mock", "deepseek-flash"),
+            )
+            val res = PackBuilder(client).buildGamePackWithAi(
+                gameName = "Baldur's Gate 3",
+                settings = settings,
+                gamePackManager = mgr,
+                tier = "core",
+                srcLangOverride = "en",
+            )
+
+            assertFalse(res.cancelled)
+            assertEquals("baldurs_gate_3", res.packId)
+            val saved = mgr.getPack("baldurs_gate_3")!!
+            assertEquals("en", saved.meta.srcLang)
+            assertEquals("zh-CN", saved.meta.destLang)
+            assertTrue(saved.meta.name.contains("Baldur's Gate 3"))
+            assertEquals("影心", mgr.lookupGlossaryExact("Shadowheart", "baldurs_gate_3", srcLang = "en"))
+            assertEquals("攻击力提升15%", mgr.lookupGlossaryExact("Increases Attack by 15%", "baldurs_gate_3", srcLang = "en"))
+            assertNull(mgr.lookupGlossaryExact("Shadowheart", "baldurs_gate_3", srcLang = "ja"))
+
+            val s1Sys = recorded[0].body.getJSONArray("messages").getJSONObject(0).getString("content")
+            val s2User = recorded[1].body.getJSONArray("messages").getJSONObject(1).getString("content")
+            val s3User = recorded[2].body.getJSONArray("messages").getJSONObject(1).getString("content")
+            assertTrue(s1Sys.contains("English"))
+            assertTrue(s2User.contains("English term"))
+            assertTrue(s3User.contains("English text"))
+        } finally {
+            tempDir.deleteRecursively()
+        }
+    }
 }

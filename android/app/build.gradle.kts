@@ -148,6 +148,11 @@ abstract class SyncSharedFoxoAssetsTask : DefaultTask() {
     @get:PathSensitive(PathSensitivity.NONE)
     abstract val gameDictKoFile: RegularFileProperty
 
+    @get:InputFile
+    @get:Optional
+    @get:PathSensitive(PathSensitivity.NONE)
+    abstract val gameDictEnFile: RegularFileProperty
+
     @get:InputDirectory
     @get:Optional
     @get:PathSensitive(PathSensitivity.RELATIVE)
@@ -193,6 +198,10 @@ abstract class SyncSharedFoxoAssetsTask : DefaultTask() {
         val gameDictKo = gameDictKoFile.orNull?.asFile
         if (gameDictKo != null && gameDictKo.isFile) {
             gameDictKo.copyTo(outDataDir.resolve("game_dict_ko.json"), overwrite = true)
+        }
+        val gameDictEn = gameDictEnFile.orNull?.asFile
+        if (gameDictEn != null && gameDictEn.isFile) {
+            gameDictEn.copyTo(outDataDir.resolve("game_dict_en.json"), overwrite = true)
         }
 
         val packsSrc = packsDir.orNull?.asFile
@@ -262,6 +271,10 @@ androidComponents {
             val gameDictKo = repoRoot.resolve("data/game_dict_ko.json")
             if (gameDictKo.isFile) {
                 gameDictKoFile.set(gameDictKo)
+            }
+            val gameDictEn = repoRoot.resolve("data/game_dict_en.json")
+            if (gameDictEn.isFile) {
+                gameDictEnFile.set(gameDictEn)
             }
             val packs = repoRoot.resolve("data/packs")
             if (packs.isDirectory) {

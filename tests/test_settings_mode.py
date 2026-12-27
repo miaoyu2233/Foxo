@@ -227,27 +227,39 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
             '选择识别语言',
             '日语',
             '韩语',
+            '英语',
             '韩语 KO',
+            '英语 EN',
             '韩语游戏实时原地翻译',
+            '英语游戏实时原地翻译',
             '源语言',
             '决定词库原文语言与提示词模板',
             '识别语言说明',
             '日语 -> 简体中文',
             '韩语 -> 简体中文',
+            '英语 -> 简体中文',
             '使用内置日文 OCR 与日语通用词典；仅匹配源语言为日语的游戏词库包，F10 剪贴板自动中译日。',
             '使用内置韩语 PP-OCRv5 模型与韩语通用词典，保留韩语词间空格；切换语言不会修改当前游戏词库或清除缓存，F10 剪贴板自动中译韩。',
+            '复用内置 PP-OCRv5 轻量模型与英语通用词典，保留英文词间空格；切换语言不会修改当前游戏词库或清除缓存，F10 剪贴板自动中译英。',
             '当前识别语言为韩语，自动使用内置韩语 PP-OCRv5 轻量模型；上方日文模型选项仅在日语模式下生效。',
             '使用独显/核显加速 RapidOCR 模型识别，兼顾高精度与低延迟',
             'Windows 原生 WinRT OCR（韩语 ko-KR）',
+            'Windows 原生 WinRT OCR（英语 en-US）',
             '使用系统 WinRT',
             '韩语 PP-OCRv5 已就绪',
             '韩语模型已就绪',
             '韩语 PP-OCRv5 模型未找到（将自动回退 WinRT）',
             '韩语模型缺失',
+            '英语 PP-OCRv5 已就绪',
+            '英语模型已就绪',
+            'PP-OCRv5 模型未找到（将自动回退 WinRT）',
             '剪贴板翻译（中 -> 韩）',
+            '剪贴板翻译（中 -> 英）',
             '将剪贴板中的中文口语翻译为韩语并写回，支持当前韩语词库；按 Ctrl+V 直接粘贴',
-            '自动跟随当前识别语言（中译日 / 中译韩）：礼貌适合野队与陌生玩家（日语敬体 / 韩语 존댓말），口语适合熟人与公会聊天（日语简体 / 韩语 반말）；不写入屏幕缓存，发出的外语在本次运行内自动直替回原中文；使用百炼 qwen-mt 时自动借用 qwen-flash。',
+            '将剪贴板中的中文口语翻译为英语并写回，支持当前英语词库；按 Ctrl+V 直接粘贴',
+            '自动跟随当前识别语言（中译日 / 中译韩 / 中译英）：礼貌适合野队与陌生玩家（日语敬体 / 韩语 존댓말 / 礼貌英语），口语适合熟人与公会聊天（日语简体 / 韩语 반말 / 轻松口语英语）；不写入屏幕缓存，发出的外语在本次运行内自动直替回原中文；使用百炼 qwen-mt 时自动借用 qwen-flash。',
             '当前剪贴板内容已是韩文，已跳过',
+            '当前剪贴板内容已是英文，已跳过',
             '模型已校验就绪',
             '{name} 日服 UI 模型：已就绪（SHA-256 已校验）',
             '{name} 已校验（仅日语且开启日文增强时生效）',
@@ -880,7 +892,7 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
                 win._src_lang_pill.open_popup()
                 self.app.processEvents()
                 self.assertIsNotNone(win._src_lang_pill._popup)
-                self.assertEqual(len(win._src_lang_pill._popup._rows), 2)
+                self.assertEqual(len(win._src_lang_pill._popup._rows), 3)
                 win._src_lang_pill._popup._on_pick('ko')
                 self.app.processEvents()
                 self.assertEqual(config['src_lang'], 'ko')
@@ -942,6 +954,52 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
                     sp._on_pack_build_mode_changed('external')
                     self.app.processEvents()
                 self.assertEqual(mock_ext.call_args.kwargs.get('src_lang'), 'ko')
+
+                # 切换至英语：验证顶栏胶囊/主页三段开关/性能页隐藏日文行与英语状态/F10 中->英/制作词库 src_lang='en'
+                win._src_lang_pill.open_popup()
+                self.app.processEvents()
+                win._src_lang_pill._popup._on_pick('en')
+                self.app.processEvents()
+                self.assertEqual(config['src_lang'], 'en')
+                self.assertEqual(config['active_game_pack'], 'azur_promilia')
+                mock_cache_clear.assert_not_called()
+                self.assertEqual(win.src_lang_seg.current_key(), 'en')
+                self.assertEqual(win._src_lang_pill.current_lang(), 'en')
+                self.assertEqual(win._src_lang_pill.src_label(), tr('英语 EN'))
+                self.assertEqual(win._header_tagline_lbl.text(), tr('英语游戏实时原地翻译'))
+                self.assertEqual(
+                    win._home_hotkey_descs['clipboard_translate'].text(),
+                    tr('剪贴板翻译（中 -> 英）'),
+                )
+                with patch('foxo.ui.settings_window.is_japan_rec_model_ready', return_value=True):
+                    sp.set_settings_mode('simple', animate=False)
+                    sp._switch_tab('perf')
+                    self.app.processEvents()
+                    self.assertTrue(sp._jp_ui_model_row.isHidden())
+                    self.assertIn('英语 PP-OCRv5', sp._ocr_model_status_label.text())
+                    sp.set_settings_mode('pro', animate=False)
+                    sp._switch_tab('perf')
+                    self.app.processEvents()
+                    self.assertTrue(sp._jp_ui_model_row.isHidden())
+                    sp.set_settings_mode('simple', animate=False)
+                    self.app.processEvents()
+                sp._switch_tab('hotkeys')
+                self.app.processEvents()
+                self.assertEqual(
+                    sp._hotkey_rows['clipboard_translate']['name_lbl'].text(),
+                    tr('剪贴板翻译（中 -> 英）'),
+                )
+                sp._switch_tab('packs')
+                sp._on_packs_sub_tab_changed('create')
+                self.app.processEvents()
+                sp._pack_src_lang_seg.set_current('en', animate=False)
+                sp._on_pack_src_lang_changed('en')
+                self.assertEqual(sp._get_pack_build_src_lang(), 'en')
+                sp._pack_game_name_edit.setText('Elden Ring')
+                with patch('foxo.ui.settings_window.build_external_pack_prompt', return_value=('PROMPT_EN', 'elden_ring', 'x.json')) as mock_ext_en:
+                    sp._on_pack_build_mode_changed('external')
+                    self.app.processEvents()
+                self.assertEqual(mock_ext_en.call_args.kwargs.get('src_lang'), 'en')
 
                 # 切回日语：恢复日文下拉行显示与中 -> 日标签（简约与专业模式均生效），词库依旧不变
                 win.set_src_lang('ja', animate=False)

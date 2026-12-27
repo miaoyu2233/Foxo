@@ -261,4 +261,60 @@ class OcrPostProcessorAndFilterTest {
         val realKoFilter = JaCtcFilter.fromRawDictText(koDictText, applyJaMask = false)
         assertEquals(0, realKoFilter.invalidCount())
     }
+
+    @Test
+    fun englishOcrReusesSharedMobileModelSkipsJaMaskAndPreservesSpacesAndShortUiLabels() {
+        // English reuses ch_PP-OCRv5_rec_mobile_fp16.onnx + ppocrv5_dict.txt without extra weights
+        assertEquals(
+            "ch_PP-OCRv5_rec_mobile_fp16.onnx" to "ppocrv5_dict.txt",
+            PpOcrV5Engine.recModelAssetForLang("en"),
+        )
+        assertEquals("ja_en", PpOcrV5Engine.recModelKeyForLang("ja"))
+        assertEquals("ja_en", PpOcrV5Engine.recModelKeyForLang("en"))
+        assertEquals("ko", PpOcrV5Engine.recModelKeyForLang("ko"))
+
+        // JaCtcFilter skips cp932 mask when srcLang == "en"
+        val lines = MutableList(10010) { "a" }
+        lines[0] = "P"
+        lines[1] = "术" // non-cp932 char: masked in ja, unmasked in en
+        lines[2] = "l"
+        val filter = JaCtcFilter(lines, applyJaMask = true)
+        val numClasses = lines.size + 2
+        val logits = FloatArray(2 * numClasses) { 0.001f }
+        logits[0 * numClasses + 1] = 0.95f
+        logits[1 * numClasses + 2] = 0.90f
+        logits[1 * numClasses + 3] = 0.80f
+        assertEquals("Pl", filter.decodeGreedy(logits, 2, numClasses, srcLang = "ja").text)
+        assertEquals("P术", filter.decodeGreedy(logits, 2, numClasses, srcLang = "en").text)
+
+        // Short English game UI labels preserved; URLs, pure numbers, snake_case, and Chinese filtered
+        for (label in listOf("Play", "Back", "Exit", "Save", "Load", "Shop", "Map", "OK", "ATK", "DEF", "Start Game", "Lv.50 Boss")) {
+            assertTrue("Expected '$label' to be translated in en mode", OcrPostProcessor.shouldTranslate(label, srcLang = "en", destLang = "zh-CN"))
+        }
+        assertFalse(OcrPostProcessor.shouldTranslate("https://example.com/game", srcLang = "en", destLang = "zh-CN"))
+        assertFalse(OcrPostProcessor.shouldTranslate("12345", srcLang = "en", destLang = "zh-CN"))
+        assertFalse(OcrPostProcessor.shouldTranslate("player_hp_max", srcLang = "en", destLang = "zh-CN"))
+        assertFalse(OcrPostProcessor.shouldTranslate("开始游戏", srcLang = "en", destLang = "zh-CN"))
+
+        // Clean & space preservation in English row and paragraph merging
+        assertEquals("Start Game", OcrPostProcessor.cleanOcrText("◆Start  Game", srcLang = "en"))
+        assertEquals("Settings", OcrPostProcessor.cleanOcrText("*Settings", srcLang = "en"))
+
+        val enRow = listOf(
+            OcrBox(10f, 50f, 70f, 74f, "Start"),
+            OcrBox(77f, 50f, 145f, 74f, "Game"),
+            OcrBox(10f, 100f, 95f, 124f, "Critical"),
+            OcrBox(102f, 100f, 175f, 124f, "Rate"),
+        )
+        val enRowMerged = OcrPostProcessor.mergeSameRowFragments(enRow, srcLang = "en")
+        assertEquals(listOf("Start Game", "Critical Rate"), enRowMerged.map { it.text })
+
+        val enPara = listOf(
+            OcrBox(20f, 100f, 300f, 124f, "Increases attack power by 20%"),
+            OcrBox(20f, 130f, 210f, 154f, "for 8 seconds."),
+        )
+        val enMerged = OcrPostProcessor.mergeLinesIntoParagraphs(enPara, srcLang = "en")
+        assertEquals(1, enMerged.size)
+        assertEquals("Increases attack power by 20% for 8 seconds.", enMerged[0].text)
+    }
 }

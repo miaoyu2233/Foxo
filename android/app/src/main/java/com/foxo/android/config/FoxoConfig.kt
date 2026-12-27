@@ -236,7 +236,7 @@ data class FoxoSettings(
     }
 
     companion object {
-        val SUPPORTED_SRC_LANGS: Set<String> = setOf("ja", "ko")
+        val SUPPORTED_SRC_LANGS: Set<String> = setOf("ja", "ko", "en")
 
         fun normalizeSrcLang(raw: String?): String {
             val v = raw?.trim()?.lowercase().orEmpty()

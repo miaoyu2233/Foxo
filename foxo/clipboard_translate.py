@@ -49,6 +49,7 @@ _BAILIAN_HOST_KEYWORDS = (
 
 _RE_KANA_CHAR = re.compile(r'[\u3040-\u309F\u30A0-\u30FF\uFF66-\uFF9F]')
 _RE_HANGUL_CHAR = re.compile(r'[\uAC00-\uD7AF\u1100-\u11FF]')
+_RE_LATIN_CHAR = re.compile(r'[A-Za-z]')
 _RE_CJK_CHAR = re.compile(r'[\u4E00-\u9FFF\u3400-\u4DBF]')
 _RE_PURE_NUM_OR_PUNCT = re.compile(r'^[\d\s.,:%+\-/()（）\[\]{}!?！？~～・•·\-ー―_+=*#@$%^&\\|;:\'"<>`]+$')
 _RE_CHAT_PREFIX = re.compile(r'^(.{1,32}[:：]\s*)(.+)$', re.DOTALL)
@@ -252,13 +253,13 @@ def _looks_like_japanese(text: str) -> bool:
 
 
 def resolve_clipboard_target_lang(cfg=None) -> str:
-    """解析剪贴板口语翻译的目标语言：自动跟随全局源语言（ja -> 中译日，ko -> 中译韩）"""
+    """解析剪贴板口语翻译的目标语言：自动跟随全局源语言（ja -> 中译日，ko -> 中译韩，en -> 中译英）"""
     c = config if cfg is None else cfg
     src = str(c.get('src_lang') or '').strip().lower()
-    if src in ('ja', 'ko'):
+    if src in ('ja', 'ko', 'en'):
         return src
     dest = str(c.get('clipboard_dest_lang') or 'ja').strip().lower()
-    return dest if dest in ('ja', 'ko') else 'ja'
+    return dest if dest in ('ja', 'ko', 'en') else 'ja'
 
 
 def _looks_like_korean(text: str) -> bool:
@@ -275,8 +276,17 @@ def _looks_like_korean(text: str) -> bool:
     return (hangul_cnt / total) >= 0.40
 
 
+def _looks_like_english(text: str) -> bool:
+    """判断文本是否已是纯英文（不含中日韩文字且包含英文字母）"""
+    if not text:
+        return False
+    if _RE_CJK_CHAR.search(text) or _RE_KANA_CHAR.search(text) or _RE_HANGUL_CHAR.search(text):
+        return False
+    return len(_RE_LATIN_CHAR.findall(text)) >= 2
+
+
 def validate_clipboard_input(text: str, dest_lang: str = 'ja'):
-    """校验剪贴板文本是否适合执行中译日/中译韩翻译，返回 (ok, cleaned_text, reason_code)"""
+    """校验剪贴板文本是否适合执行中译日/中译韩/中译英翻译，返回 (ok, cleaned_text, reason_code)"""
     if not isinstance(text, str):
         return False, '', 'empty'
     cleaned = text.strip()
@@ -290,6 +300,9 @@ def validate_clipboard_input(text: str, dest_lang: str = 'ja'):
     if eff_dest == 'ko':
         if _looks_like_korean(cleaned):
             return False, '', 'already_korean'
+    elif eff_dest == 'en':
+        if _looks_like_english(cleaned):
+            return False, '', 'already_english'
     elif _looks_like_japanese(cleaned):
         return False, '', 'already_japanese'
     return True, cleaned, ''
@@ -321,7 +334,7 @@ def build_reverse_glossary(pack=None, global_dict=None, target_lang: str = None)
     elif target_lang is not None and getattr(pack, 'src_lang', 'ja') != eff_target:
         pack = None
     if global_dict is None:
-        g_dict = get_general_dict('ko') if eff_target == 'ko' else game_dict
+        g_dict = get_general_dict(eff_target) if eff_target in ('ko', 'en') else game_dict
     else:
         g_dict = global_dict
 
@@ -527,6 +540,33 @@ def build_clipboard_system_prompt(tone: str = 'polite', src: str = 'zh-CN', dest
     eff_tone = tone if tone in CLIPBOARD_TONES else 'polite'
     eff_dest = str(dest or 'ja').strip().lower()
 
+    if eff_dest == 'en':
+        if eff_tone == 'casual':
+            tone_rule = (
+                'Tone: Relaxed, casual spoken English used with friends or guildmates in-game '
+                '(e.g. "sec, brb", "ty!", "one more run?", "gg!"). '
+                'Keep it natural, friendly, and concise.'
+            )
+        else:
+            tone_rule = (
+                'Tone: Friendly, polite natural English suited for random teammates / PUGs in-game '
+                '(e.g. "One moment please!", "Thanks a lot!", "Nice run, thank you!"). '
+                'Be polite without sounding stiff or overly formal.'
+            )
+        lines = [
+            'You are a native English online-game player chatting in-game.',
+            'Translate the user\'s Simplified Chinese chat message into natural, idiomatic spoken English as typed by real gamers.',
+            tone_rule,
+            'Rules:',
+            '1. Keep sentences short and natural for fast in-game chat.',
+            '2. Avoid stiff textbook phrasing, literal calques, and formal business English.',
+            '3. Localize Chinese gaming slang naturally into English gamer expressions (e.g. 奶妈 -> healer, 拉怪 -> pull/aggro, 挂机 -> AFK, 掉线 -> dc\'d/disconnected, 卡了 -> lagging, 再开一把 -> one more run, 大佬 -> pro/carry, 团灭 -> wipe).',
+            '4. If a Glossary section is provided, strictly use those exact English game terms.',
+            '5. Preserve numbers, game abbreviations (HP, MP, DPS, Lv), emoticons, and emotional punctuation (~, !, ?).',
+            '6. Output ONLY the final English chat message ready to paste and send. No quotes, no notes, no explanations.',
+        ]
+        return '\n'.join(lines)
+
     if eff_dest == 'ko':
         if eff_tone == 'casual':
             tone_rule = (
@@ -603,6 +643,7 @@ def _error_message_for_code(code: str) -> str:
         'already_translated': tr('当前剪贴板已是刚翻译好的内容'),
         'already_japanese': tr('当前剪贴板内容已是日文，已跳过'),
         'already_korean': tr('当前剪贴板内容已是韩文，已跳过'),
+        'already_english': tr('当前剪贴板内容已是英文，已跳过'),
         'cancelled': tr('已取消剪贴板翻译'),
     }
     return mapping.get(code, tr('剪贴板翻译失败'))

@@ -568,6 +568,7 @@ fun PacksScreen(
                                 options = listOf(
                                     "ja" to strings.srcLangJa,
                                     "ko" to strings.srcLangKo,
+                                    "en" to strings.srcLangEn,
                                 ),
                                 selectedKey = FoxoSettings.normalizeSrcLang(buildState.srcLang),
                                 onSelect = { key ->
@@ -1109,7 +1110,11 @@ private fun PackBuilderDialogs(
         null -> {}
         is PackBuilderDialogState.ConfirmBuild -> {
             val searchDesc = if (dialogState.enableSearch) pb.packSearchOnDesc else pb.packSearchOffDesc
-            val srcLangLabel = if (dialogState.srcLang == "ko") strings.srcLangKo else strings.srcLangJa
+            val srcLangLabel = when (dialogState.srcLang) {
+                "ko" -> strings.srcLangKo
+                "en" -> strings.srcLangEn
+                else -> strings.srcLangJa
+            }
             val msg = String.format(
                 Locale.US,
                 pb.packConfirmBuildMsgFmt,
