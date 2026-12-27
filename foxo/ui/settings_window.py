@@ -28,7 +28,8 @@ from PySide6.QtWidgets import (
 
 from foxo import __version__
 from foxo.config import (
-    config, save_config, DEFAULT_CONFIG, DEFAULT_HOTKEYS, AI_PRESETS, PROJECT_ROOT,
+    config, save_config, DEFAULT_CONFIG, DEFAULT_HOTKEYS, AI_PRESETS,
+    LOCAL_AI_BACKENDS, PROJECT_ROOT,
     AUTHOR_NAME, AUTHOR_BILIBILI_URL, IS_FROZEN, APP_DIR, LOGS_DIR,
 )
 from foxo.i18n import tr
@@ -51,6 +52,7 @@ from foxo.updater import (
 )
 from foxo.translation import (
     PROVIDERS, translate_one, translate_pool, fetch_ai_models,
+    detect_local_ai_service, is_local_ai_url,
     get_last_ai_latency, warmup_ai_connection, abort_cancel_event,
 )
 from foxo.pack_builder import (
@@ -782,6 +784,37 @@ class _ModelFetchThread(QThread):
     def run(self):
         models, err = fetch_ai_models(self._base_url, self._api_key)
         self.fetched.emit(models, err)
+
+
+class _LocalAiDetectThread(QThread):
+    """后台线程自动检测本地 Ollama / LM Studio 服务与模型列表，避免阻塞 Qt 主线程"""
+    detected = Signal(dict)
+
+    def __init__(self, backend: str, custom_base_url: str = '', parent=None):
+        super().__init__(parent)
+        self._backend = str(backend or '').strip().lower()
+        self._custom_base_url = str(custom_base_url or '').strip()
+        self._cancelled = False
+
+    def cancel(self):
+        self._cancelled = True
+
+    def run(self):
+        try:
+            res = detect_local_ai_service(self._backend, custom_base_url=self._custom_base_url)
+        except Exception as e:
+            res = {
+                'ok': False,
+                'running': False,
+                'backend': self._backend,
+                'base_url': LOCAL_AI_BACKENDS.get(self._backend, ''),
+                'models': [],
+                'loaded_models': [],
+                'recommended_model': '',
+                'error': str(e),
+            }
+        if not self._cancelled:
+            self.detected.emit(res)
 
 
 def _is_thread_running(thread) -> bool:
@@ -1852,6 +1885,15 @@ class SettingsPanel(QFrame):
         self._logo_icon = logo_icon
         self._model_fetch_thread = None
         self._model_fetch_token = 0
+        self._local_detect_thread = None
+        self._local_detect_token = 0
+        self._local_detect_results = {}
+        self._ai_mode_seg = None
+        self._local_status_dot = None
+        self._local_status_lbl = None
+        self._local_detect_btn = None
+        self._local_model_combo = None
+        self._local_endpoint_lbl = None
         self._retiring_threads = set()
         self._test_thread = None
         self._update_check_thread = None
@@ -1880,6 +1922,12 @@ class SettingsPanel(QFrame):
         self._update_downloading = False
         self._ocr_model_status_label = None
         self._ocr_model_btn = None
+        self._ai_mode_seg = None
+        self._local_status_dot = None
+        self._local_status_lbl = None
+        self._local_detect_btn = None
+        self._local_model_combo = None
+        self._local_endpoint_lbl = None
         self._about_widgets = {}
         self._hotkey_rows = {}
         self._hotkey_status_map = {}
@@ -2253,6 +2301,12 @@ class SettingsPanel(QFrame):
         self._dev_log_limit_slider = None
         self._ocr_model_status_label = None
         self._ocr_model_btn = None
+        self._ai_mode_seg = None
+        self._local_status_dot = None
+        self._local_status_lbl = None
+        self._local_detect_btn = None
+        self._local_model_combo = None
+        self._local_endpoint_lbl = None
         self._about_widgets = {}
         self._hotkey_rows = {}
         self._reset_pack_tab_refs()
@@ -2411,6 +2465,17 @@ class SettingsPanel(QFrame):
         layout.addWidget(row_w)
         return row_w
 
+    def _resolve_ai_mode(self) -> str:
+        raw = str(config.get('ai_mode', 'cloud') or 'cloud').strip().lower()
+        if raw in ('cloud', 'ollama', 'lmstudio'):
+            return raw
+        cur_url = str((config.get('ai') or {}).get('base_url', '') or '').strip().lower()
+        if ':11434' in cur_url:
+            return 'ollama'
+        if ':1234' in cur_url:
+            return 'lmstudio'
+        return 'cloud'
+
     def _build_provider_tab(self):
         c = self.content_container
 
@@ -2420,6 +2485,24 @@ class SettingsPanel(QFrame):
 
         self._provider_btns = {}
         self._seg_control = None
+
+        cur_ai_mode = self._resolve_ai_mode()
+        config['ai_mode'] = cur_ai_mode
+
+        # 顶部三模式分段切换器：在线 AI / 本地 Ollama / 本地 LM Studio
+        self._ai_mode_seg = AnimatedSegmentedControl(
+            [
+                ('cloud', tr('在线 AI')),
+                ('ollama', tr('本地 Ollama')),
+                ('lmstudio', tr('本地 LM Studio')),
+            ],
+            current_key=cur_ai_mode,
+            height=36,
+            font_size=9.4,
+            radius=10.0,
+        )
+        self._ai_mode_seg.changed.connect(self._on_ai_mode_changed)
+        c.addWidget(self._ai_mode_seg)
 
         # 简明说明
         self.provider_name_label = QLabel('')
@@ -2463,6 +2546,62 @@ class SettingsPanel(QFrame):
         self._refresh_provider_ui(self.current_provider)
         self._rebuild_api_form(self.current_provider)
 
+    def _on_ai_mode_changed(self, mode_key: str):
+        target = str(mode_key or 'cloud').strip().lower()
+        if target not in ('cloud', 'ollama', 'lmstudio'):
+            target = 'cloud'
+        prev = self._resolve_ai_mode()
+        ai_cfg = dict(config.get('ai') or {})
+
+        # 离开在线 AI 模式时快照当前云端配置，切回时无损恢复
+        if prev == 'cloud' and target != 'cloud':
+            config['ai_cloud_profile'] = {
+                'base_url': str(ai_cfg.get('base_url', '') or '').strip(),
+                'api_key': str(ai_cfg.get('api_key', '') or '').strip(),
+                'model': str(ai_cfg.get('model', '') or '').strip(),
+            }
+
+        config['ai_mode'] = target
+        if target == 'cloud':
+            saved_cloud = config.get('ai_cloud_profile')
+            if isinstance(saved_cloud, dict) and any(
+                str(saved_cloud.get(k, '') or '').strip()
+                for k in ('base_url', 'api_key', 'model')
+            ):
+                config['ai'] = {
+                    'base_url': str(saved_cloud.get('base_url', '') or '').strip(),
+                    'api_key': str(saved_cloud.get('api_key', '') or '').strip(),
+                    'model': str(saved_cloud.get('model', '') or '').strip(),
+                }
+            elif is_local_ai_url(str(ai_cfg.get('base_url', '') or '')):
+                default_ai = DEFAULT_CONFIG.get('ai', {})
+                config['ai'] = {
+                    'base_url': str(default_ai.get('base_url', '') or ''),
+                    'api_key': '',
+                    'model': str(default_ai.get('model', '') or ''),
+                }
+        else:
+            default_url = LOCAL_AI_BACKENDS.get(target, 'http://127.0.0.1:11434/v1')
+            cached = self._local_detect_results.get(target)
+            cached_url = str((cached or {}).get('base_url', '') or '').strip() if isinstance(cached, dict) else ''
+            cached_model = str((cached or {}).get('recommended_model', '') or '').strip() if isinstance(cached, dict) else ''
+            cur_url = str(ai_cfg.get('base_url', '') or '').strip()
+            cur_model = str(ai_cfg.get('model', '') or '').strip()
+            use_url = cached_url or (cur_url if prev == target and is_local_ai_url(cur_url) else default_url)
+            use_model = (cur_model if prev == target and cur_model else '') or cached_model
+            config['ai'] = {
+                'base_url': use_url,
+                'api_key': '',
+                'model': use_model,
+            }
+
+        save_config(config)
+        if getattr(self, '_ai_mode_seg', None) is not None and self._ai_mode_seg.current_key() != target:
+            self._ai_mode_seg.set_current(target, animate=True)
+        self._refresh_provider_ui(self.current_provider)
+        self._rebuild_api_form(self.current_provider)
+        apply_theme_to_widget_tree(self.api_container)
+
     def _on_provider_clicked(self, key):
         self.current_provider = key
         self._refresh_provider_ui(key)
@@ -2471,11 +2610,307 @@ class SettingsPanel(QFrame):
         save_config(config)
 
     def _refresh_provider_ui(self, key):
-        desc_map = {
-            'ai': tr('支持阿里云百炼 / DeepSeek / 豆包 / OpenAI / OpenRouter / OpenCode / Gemini / Grok / 本地 Ollama，结合词库精准翻译日语游戏。'),
-        }
+        ai_mode = self._resolve_ai_mode()
+        if key == 'ai' and ai_mode == 'ollama':
+            desc = tr('自动检测本机 Ollama 服务与已下载模型，无需填写地址或 API Key，本地推理自动绕过系统代理。')
+        elif key == 'ai' and ai_mode == 'lmstudio':
+            desc = tr('自动检测本机 LM Studio 服务与已加载模型，无需填写地址或 API Key，本地推理自动绕过系统代理。')
+        else:
+            desc_map = {
+                'ai': tr('支持阿里云百炼 / DeepSeek / 豆包 / OpenAI / OpenRouter / OpenCode / Gemini / Grok，结合词库精准翻译游戏文本。'),
+            }
+            desc = desc_map.get(key, '')
         if hasattr(self, 'provider_name_label'):
-            self.provider_name_label.setText(desc_map.get(key, ''))
+            self.provider_name_label.setText(desc)
+
+    def _local_backend_display_name(self, backend: str) -> str:
+        return 'LM Studio' if backend == 'lmstudio' else 'Ollama'
+
+    def _apply_local_detect_result(self, backend: str, result: dict):
+        """将后台检测结果同步到本地面板状态卡与模型下拉框"""
+        if not isinstance(result, dict):
+            return
+        self._local_detect_results[backend] = dict(result)
+        if self._resolve_ai_mode() != backend:
+            return
+
+        dot = getattr(self, '_local_status_dot', None)
+        status_lbl = getattr(self, '_local_status_lbl', None)
+        btn = getattr(self, '_local_detect_btn', None)
+        combo = getattr(self, '_local_model_combo', None)
+        ep_lbl = getattr(self, '_local_endpoint_lbl', None)
+        if status_lbl is None or combo is None:
+            return
+
+        bname = self._local_backend_display_name(backend)
+        ok = bool(result.get('ok'))
+        running = bool(result.get('running'))
+        base_url = str(result.get('base_url') or LOCAL_AI_BACKENDS.get(backend, '')).strip()
+        models = [str(m).strip() for m in (result.get('models') or []) if str(m).strip()]
+        loaded_set = {str(m).strip() for m in (result.get('loaded_models') or []) if str(m).strip()}
+        recommended = str(result.get('recommended_model') or '').strip()
+        err_raw = str(result.get('error') or '').strip()
+
+        if btn is not None:
+            btn.setEnabled(True)
+            btn.setText(tr('重新检测'))
+
+        if ep_lbl is not None:
+            ep_lbl.setText(tr('接口地址：{url} · 无需 API Key', url=base_url))
+
+        cur_cfg_model = str((config.get('ai') or {}).get('model', '') or '').strip()
+        chosen_model = ''
+        if models:
+            if cur_cfg_model and cur_cfg_model in models:
+                chosen_model = cur_cfg_model
+            elif recommended and recommended in models:
+                chosen_model = recommended
+            else:
+                chosen_model = models[0]
+
+        combo.blockSignals(True)
+        combo.clear()
+        if models:
+            for mid in models:
+                disp = tr('{model}（已加载）', model=mid) if mid in loaded_set else mid
+                combo.addItem(disp, mid)
+            idx = models.index(chosen_model) if chosen_model in models else 0
+            combo.setCurrentIndex(idx)
+            combo.setEnabled(True)
+            style_combobox_popup(combo)
+        else:
+            combo.addItem(tr('暂未检测到可用模型'), '')
+            combo.setCurrentIndex(0)
+            combo.setEnabled(False)
+        combo.blockSignals(False)
+
+        if ok and chosen_model:
+            config['ai'] = {
+                'base_url': base_url,
+                'api_key': '',
+                'model': chosen_model,
+            }
+            save_config(config)
+            if dot is not None:
+                dot.set_state(True, '#34C759')
+            status_lbl.setText(
+                tr('已检测到本地 {name}（{n} 个模型），已自动选用 {model}', name=bname, n=len(models), model=chosen_model)
+            )
+            status_lbl.setStyleSheet('color: #1F8E3D; background: transparent; border: none;')
+        elif running:
+            config['ai'] = {
+                'base_url': base_url,
+                'api_key': '',
+                'model': '',
+            }
+            save_config(config)
+            if dot is not None:
+                dot.set_state(False, '#FF9500')
+            msg = tr(err_raw) if err_raw else tr('已检测到 {name} 服务，但未找到可用模型', name=bname)
+            status_lbl.setText(msg)
+            status_lbl.setStyleSheet('color: #C46A00; background: transparent; border: none;')
+        else:
+            if dot is not None:
+                dot.set_state(False, '#D70015')
+            msg = tr(err_raw) if err_raw else tr('未检测到本地 {name} 服务，请先启动后点击重新检测', name=bname)
+            status_lbl.setText(msg)
+            status_lbl.setStyleSheet('color: #D70015; background: transparent; border: none;')
+
+    def _on_local_model_selected(self, idx: int):
+        combo = getattr(self, '_local_model_combo', None)
+        if combo is None or idx < 0:
+            return
+        mid = str(combo.itemData(idx) or '').strip()
+        if not mid:
+            return
+        backend = self._resolve_ai_mode()
+        cached = self._local_detect_results.get(backend) or {}
+        base_url = str(cached.get('base_url') or (config.get('ai') or {}).get('base_url') or LOCAL_AI_BACKENDS.get(backend, '')).strip()
+        config['ai'] = {
+            'base_url': base_url,
+            'api_key': '',
+            'model': mid,
+        }
+        save_config(config)
+        status_lbl = getattr(self, '_local_status_lbl', None)
+        if status_lbl is not None and cached.get('ok'):
+            bname = self._local_backend_display_name(backend)
+            n = len(cached.get('models') or [])
+            status_lbl.setText(
+                tr('已检测到本地 {name}（{n} 个模型），当前使用 {model}', name=bname, n=n, model=mid)
+            )
+
+    def _start_local_ai_detect(self, backend: str):
+        """在后台线程检测本地 Ollama / LM Studio，绝不阻塞 Qt 主线程"""
+        b = str(backend or '').strip().lower()
+        if b not in ('ollama', 'lmstudio'):
+            return
+        self._local_detect_token += 1
+        tok = self._local_detect_token
+
+        dot = getattr(self, '_local_status_dot', None)
+        status_lbl = getattr(self, '_local_status_lbl', None)
+        btn = getattr(self, '_local_detect_btn', None)
+        bname = self._local_backend_display_name(b)
+        if dot is not None:
+            dot.set_state(True, '#FF9500')
+        if status_lbl is not None:
+            status_lbl.setText(tr('正在自动检测本地 {name}...', name=bname))
+            status_lbl.setStyleSheet('color: #57534E; background: transparent; border: none;')
+        if btn is not None:
+            btn.setEnabled(False)
+            btn.setText(tr('检测中...'))
+
+        prev = self._local_detect_thread
+        if _is_thread_running(prev):
+            try:
+                prev.cancel()
+            except Exception:
+                pass
+            self._retiring_threads.add(prev)
+            prev.finished.connect(lambda w=prev: self._retiring_threads.discard(w))
+
+        cur_url = str((config.get('ai') or {}).get('base_url', '') or '').strip()
+        custom_url = cur_url if is_local_ai_url(cur_url) else ''
+        worker = _LocalAiDetectThread(b, custom_base_url=custom_url, parent=self)
+        self._local_detect_thread = worker
+
+        def _on_detected(res, expected_tok=tok, target_backend=b):
+            if expected_tok != self._local_detect_token:
+                return
+            self._apply_local_detect_result(target_backend, res)
+
+        def _on_finished(w=worker):
+            self._retiring_threads.discard(w)
+            if self._local_detect_thread is w:
+                self._local_detect_thread = None
+            w.deleteLater()
+
+        worker.detected.connect(_on_detected)
+        worker.finished.connect(_on_finished)
+        worker.start()
+
+    def _build_local_ai_form(self, backend: str):
+        """渲染零配置本地 Ollama / LM Studio 自动检测面板（浅暖杏扁平状态卡）"""
+        bname = self._local_backend_display_name(backend)
+        default_url = LOCAL_AI_BACKENDS.get(backend, 'http://127.0.0.1:11434/v1')
+        cached = self._local_detect_results.get(backend)
+        display_url = str((cached or {}).get('base_url') or (config.get('ai') or {}).get('base_url') or default_url).strip()
+
+        self.api_layout.addWidget(SectionDivider(tr('本地 {name} 自动检测', name=bname)))
+
+        card = QFrame()
+        card.setObjectName('localAiCard')
+        card.setStyleSheet('''
+            QFrame#localAiCard {
+                background: #F9ECE6;
+                border: 1px solid #DECBC2;
+                border-radius: 10px;
+            }
+        ''')
+        card_lay = QVBoxLayout(card)
+        card_lay.setContentsMargins(14, 12, 14, 12)
+        card_lay.setSpacing(10)
+
+        # 状态行：呼吸灯 + 实时检测状态 + 重新检测按钮
+        st_row = QHBoxLayout()
+        st_row.setContentsMargins(0, 0, 0, 0)
+        st_row.setSpacing(8)
+
+        dot = PulseStatusDot()
+        self._local_status_dot = dot
+        st_row.addWidget(dot, 0, Qt.AlignVCenter)
+
+        status_lbl = QLabel(tr('正在自动检测本地 {name}...', name=bname))
+        status_lbl.setFont(ui_font(9.5, QFont.Medium))
+        status_lbl.setWordWrap(True)
+        status_lbl.setStyleSheet('color: #57534E; background: transparent; border: none;')
+        self._local_status_lbl = status_lbl
+        st_row.addWidget(status_lbl, 1, Qt.AlignVCenter)
+
+        detect_btn = AnimatedSecondaryButton(tr('重新检测'), variant='outline', radius=8)
+        detect_btn.setFont(ui_font(9.2, QFont.Bold))
+        detect_btn.setFixedHeight(32)
+        detect_btn.clicked.connect(lambda _checked=False, b=backend: self._start_local_ai_detect(b))
+        self._local_detect_btn = detect_btn
+        st_row.addWidget(detect_btn, 0, Qt.AlignVCenter)
+        card_lay.addLayout(st_row)
+
+        # 已检测模型下拉行（无需手动输入，已加载模型标注「（已加载）」）
+        m_row = QHBoxLayout()
+        m_row.setContentsMargins(0, 0, 0, 0)
+        m_row.setSpacing(10)
+
+        m_lbl = QLabel(tr('当前模型'))
+        m_lbl.setFixedWidth(self._FORM_LABEL_W)
+        m_lbl.setFont(ui_font(9.6, QFont.Medium))
+        m_lbl.setStyleSheet('color: #57534E; background: transparent; border: none;')
+
+        combo = NoWheelComboBox()
+        combo.setFixedWidth(self._CTRL_COL_W)
+        combo.setEnabled(False)
+        combo.addItem(tr('检测模型中...'), '')
+        combo.currentIndexChanged.connect(self._on_local_model_selected)
+        style_combobox_popup(combo)
+        self._local_model_combo = combo
+
+        m_row.addWidget(m_lbl)
+        m_row.addWidget(combo)
+        m_row.addStretch(1)
+        card_lay.addLayout(m_row)
+
+        # 紧凑端点提示（无多余手动输入框）
+        ep_lbl = QLabel(tr('接口地址：{url} · 无需 API Key', url=display_url))
+        ep_lbl.setFont(ui_font(8.8, QFont.Medium))
+        ep_lbl.setWordWrap(True)
+        ep_lbl.setStyleSheet('color: #8A827C; background: transparent; border: none;')
+        self._local_endpoint_lbl = ep_lbl
+        card_lay.addWidget(ep_lbl)
+
+        self.api_layout.addWidget(card)
+        self._add_ai_tuning_controls()
+
+        # 切入即自动后台检测，先展示缓存结果（若有）再异步刷新
+        if isinstance(cached, dict):
+            self._apply_local_detect_result(backend, cached)
+        self._start_local_ai_detect(backend)
+
+    def _add_ai_tuning_controls(self):
+        """AI 通用加速与专业调优开关（在线 AI 与本地 Ollama / LM Studio 共用）"""
+        self.api_layout.addWidget(SectionDivider(tr('加速与词库')))
+
+        self._add_toggle_row(
+            self.api_layout,
+            tr('AI 高并发极速模式'),
+            bool(config.get('ai_turbo_concurrency', True)),
+            lambda v: (config.__setitem__('ai_turbo_concurrency', v), save_config(config)),
+            desc=tr('细粒度多线程并发分片与长句独立快车道，大幅降低整屏等待时间'),
+        )
+
+        if self._is_pro_mode():
+            for lbl_txt, cfg_k, def_v in [
+                ('关闭思考模式（低延迟直出）', 'ai_disable_thinking', True),
+                ('注入游戏术语词典（稳定命中 Prompt Cache）', 'ai_use_glossary', True),
+            ]:
+                self._add_toggle_row(
+                    self.api_layout,
+                    tr(lbl_txt),
+                    bool(config.get(cfg_k, def_v)),
+                    lambda v, k=cfg_k: (config.__setitem__(k, v), save_config(config)),
+                )
+
+            self._add_slider_to_layout(
+                self.api_layout, tr('AI 最大并发数'),
+                'ai_max_concurrency', 2, 32, 8, 2,
+                fmt=lambda v: tr('{v} 并发', v=v),
+                tip=tr('同时在途的最大 AI 请求数；直连低延迟接口建议 8 到 16，高延迟代理会自动合并分片'),
+            )
+            self._add_slider_to_layout(
+                self.api_layout, tr('极速模式每批条数'),
+                'ai_turbo_chunk_size', 1, 12, 6, 1,
+                fmt=lambda v: tr('{v}条/片', v=v),
+                tip=tr('短词每批条数；默认 6 兼顾速度与流式上屏，高首字延迟接口会自动合并为大流式批'),
+            )
 
     def _apply_fetched_models(self, models, open_popup=False):
         """将官方拉取的模型列表写入可编辑下拉框，同时保留用户当前手动输入"""
@@ -2513,6 +2948,12 @@ class SettingsPanel(QFrame):
         if not hasattr(self, 'api_layout'):
             return
         self._model_fetch_token += 1
+        self._local_detect_token += 1
+        self._local_status_dot = None
+        self._local_status_lbl = None
+        self._local_detect_btn = None
+        self._local_model_combo = None
+        self._local_endpoint_lbl = None
         self._clear_layout(self.api_layout)
 
         if provider_key != 'ai':
@@ -2572,6 +3013,11 @@ class SettingsPanel(QFrame):
             self.api_layout.addLayout(r)
 
         elif provider_key == 'ai':
+            ai_mode = self._resolve_ai_mode()
+            if ai_mode in ('ollama', 'lmstudio'):
+                self._build_local_ai_form(ai_mode)
+                return
+
             ai_cfg = config.get('ai', {})
 
             # 快捷预设置于 API 密钥上方（去框化分节标题 + 默认收起的展开式表格选择器）
@@ -2829,7 +3275,14 @@ class SettingsPanel(QFrame):
             def _apply_preset_choice(row: int):
                 if row < 0 or row >= len(AI_PRESETS):
                     return
-                _name, u, m = AI_PRESETS[row]
+                p_name, u, m = AI_PRESETS[row]
+                # 在快捷预设中点选本地 Ollama / LM Studio 时，无缝切至对应的零配置自动检测模式
+                if p_name == '本地 Ollama' or ':11434' in str(u or ''):
+                    self._on_ai_mode_changed('ollama')
+                    return
+                if p_name == '本地 LM Studio' or ':1234' in str(u or ''):
+                    self._on_ai_mode_changed('lmstudio')
+                    return
                 ea.blockSignals(True)
                 ea.setText(u)
                 ea.blockSignals(False)
@@ -2907,42 +3360,7 @@ class SettingsPanel(QFrame):
 
             fetch_btn.clicked.connect(_on_fetch_models)
 
-            self.api_layout.addWidget(SectionDivider(tr('加速与词库')))
-
-            # AI 高并发极速模式开关（简约与专业模式均展示）
-            self._add_toggle_row(
-                self.api_layout,
-                tr('AI 高并发极速模式'),
-                bool(config.get('ai_turbo_concurrency', True)),
-                lambda v: (config.__setitem__('ai_turbo_concurrency', v), save_config(config)),
-                desc=tr('细粒度多线程并发分片与长句独立快车道，大幅降低整屏等待时间'),
-            )
-
-            # AI 高级开关（仅专业模式显示）
-            if self._is_pro_mode():
-                for lbl_txt, cfg_k, def_v in [
-                    ('关闭思考模式（低延迟直出）', 'ai_disable_thinking', True),
-                    ('注入游戏术语词典（稳定命中 Prompt Cache）', 'ai_use_glossary', True),
-                ]:
-                    self._add_toggle_row(
-                        self.api_layout,
-                        tr(lbl_txt),
-                        bool(config.get(cfg_k, def_v)),
-                        lambda v, k=cfg_k: (config.__setitem__(k, v), save_config(config)),
-                    )
-
-                self._add_slider_to_layout(
-                    self.api_layout, tr('AI 最大并发数'),
-                    'ai_max_concurrency', 2, 32, 8, 2,
-                    fmt=lambda v: tr('{v} 并发', v=v),
-                    tip=tr('同时在途的最大 AI 请求数；直连低延迟接口建议 8 到 16，高延迟代理会自动合并分片'),
-                )
-                self._add_slider_to_layout(
-                    self.api_layout, tr('极速模式每批条数'),
-                    'ai_turbo_chunk_size', 1, 12, 6, 1,
-                    fmt=lambda v: tr('{v}条/片', v=v),
-                    tip=tr('短词每批条数；默认 6 兼顾速度与流式上屏，高首字延迟接口会自动合并为大流式批'),
-                )
+            self._add_ai_tuning_controls()
 
     def _open_game_dict(self, pack_id=None):
         if not hasattr(self, '_dict_dialog') or self._dict_dialog is None:
@@ -4916,6 +5334,12 @@ class SettingsPanel(QFrame):
         finally:
             self._test_dialog = None
 
+    def closeEvent(self, event):
+        self._local_detect_token += 1
+        self._model_fetch_token += 1
+        self.wait_threads(2000)
+        super().closeEvent(event)
+
     def wait_threads(self, timeout_ms=2000):
         """退出前等待设置页后台线程结束，防止运行中 QThread 被销毁"""
         if _is_thread_running(self._update_download_thread):
@@ -4926,6 +5350,7 @@ class SettingsPanel(QFrame):
         threads = list(self._retiring_threads)
         for th in (
             self._model_fetch_thread,
+            self._local_detect_thread,
             self._test_thread,
             self._update_check_thread,
             self._update_download_thread,
@@ -9954,7 +10379,13 @@ class SettingsWindow(QWidget):
             return 'local', tr('本地翻译 · 词库与缓存')
         provider = self.settings_panel.current_provider if hasattr(self, 'settings_panel') else config.get('translation_source', 'ai')
         if provider == 'ai':
-            model = ((config.get('ai') or {}).get('model', '') or '').strip()
+            ai_cfg = config.get('ai') or {}
+            model = (ai_cfg.get('model', '') or '').strip()
+            ai_mode = str(config.get('ai_mode', 'cloud') or 'cloud').strip().lower()
+            if ai_mode == 'ollama':
+                return model or 'Ollama', tr('Ollama · {name}', name=model) if model else tr('本地 Ollama')
+            if ai_mode == 'lmstudio':
+                return model or 'LM Studio', tr('LM Studio · {name}', name=model) if model else tr('本地 LM Studio')
             return model or 'AI', tr('模型 {name}', name=model or 'AI')
         p_info = PROVIDERS.get(provider, {})
         p_name = p_info.get('name', provider)

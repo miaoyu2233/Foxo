@@ -29,11 +29,13 @@ from foxo.game_pack import (
 )
 from foxo.i18n import tr
 from foxo.translation import (
+    _LOCAL_NO_PROXY,
     _apply_ai_speed_options,
     _extract_http_error,
     _register_active_response,
     _session,
     _unregister_active_response,
+    is_local_ai_url,
 )
 
 CLIPBOARD_TONES = ('polite', 'casual')
@@ -501,7 +503,7 @@ def resolve_clipboard_ai_config(cfg=None) -> dict:
             'error': tr('尚未配置 AI 模型，请先在设置中填写模型名称'),
         }
 
-    is_local = 'localhost' in base_url.lower() or '127.0.0.1' in base_url.lower()
+    is_local = is_local_ai_url(base_url)
     if not api_key and not is_local:
         return {
             'ok': False,
@@ -755,6 +757,8 @@ def translate_clipboard_text(
         if cancel_event is not None and cancel_event.is_set():
             return None, 'cancelled', _error_message_for_code('cancelled')
         resp = None
+        req_is_local = is_local_ai_url(ai_info['endpoint'])
+        extra_kwargs = {'proxies': dict(_LOCAL_NO_PROXY)} if req_is_local else {}
         try:
             try:
                 resp = _session.post(
@@ -763,6 +767,7 @@ def translate_clipboard_text(
                     headers=headers,
                     timeout=(8, 18),
                     stream=True,
+                    **extra_kwargs,
                 )
             except TypeError:
                 resp = _session.post(
@@ -770,6 +775,7 @@ def translate_clipboard_text(
                     json=req_payload,
                     headers=headers,
                     timeout=(8, 18),
+                    **extra_kwargs,
                 )
             _register_active_response(cancel_event, resp)
             if cancel_event is not None and cancel_event.is_set():

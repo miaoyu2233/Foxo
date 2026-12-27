@@ -2571,7 +2571,8 @@ class TranslationWorker(QThread):
                 api_key = (ai_cfg.get('api_key', '') or '').strip()
                 base_url = (ai_cfg.get('base_url', '') or '').strip()
                 model = (ai_cfg.get('model', '') or '').strip()
-                is_local = 'localhost' in base_url or '127.0.0.1' in base_url
+                from foxo.translation import is_local_ai_url
+                is_local = is_local_ai_url(base_url)
 
                 if not model or (not api_key and not is_local):
                     with _state.lock:

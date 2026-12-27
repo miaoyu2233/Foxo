@@ -174,7 +174,7 @@
 
 ### 内置 AI 快捷预设（OpenAI 兼容接口）
 
-Foxo 内置 `11` 项一键预设（支持下拉自动拉取官方 `/models` 列表并保留自定义模型名），固定排序 System Prompt 与动态筛选术语前缀以兼顾 **Prompt Cache** 命中与首字速度，并为支持深度思考的模型自动注入直出参数降低延迟：
+Foxo 内置 `12` 项一键预设（支持下拉自动拉取官方 `/models` 列表并保留自定义模型名），并在 **设置 -> 翻译源** 顶部提供 **在线 AI / 本地 Ollama / 本地 LM Studio** 三模式切换（切至本地模式自动后台探测服务与已加载模型、自动绕过系统代理且无需手动填写地址与 API Key，切回在线 AI 自动恢复原云端配置）；固定排序 System Prompt 与动态筛选术语前缀兼顾 **Prompt Cache** 命中与首字速度，并为支持深度思考的模型自动注入直出参数降低延迟：
 
 | 预设名称 | 默认模型 | 接口 Base URL | 备注 |
 | :--- | :--- | :--- | :--- |
@@ -182,7 +182,8 @@ Foxo 内置 `11` 项一键预设（支持下拉自动拉取官方 `/models` 列�
 | **百炼 Qwen-MT** | `qwen-mt-flash` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | 阿里机器翻译专精模型 |
 | **DeepSeek Flash** | `deepseek-flash` | `https://api.deepseek.com/v1` | 性价比高，中文游戏润色自然 |
 | **豆包** | `doubao-1-5-lite-32k` | `https://ark.cn-beijing.volces.com/api/v3` | 自动注入关闭思考参数 |
-| **本地 Ollama** | `qwen2.5:7b` | `http://localhost:11434/v1` | 本地离线运行，无需 API Key |
+| **本地 Ollama** | `qwen2.5:7b`（自动检测） | `http://127.0.0.1:11434/v1` | 顶部「本地 Ollama」一键自动检测并选用已加载/已下载模型，无需 API Key，自动绕过系统代理 |
+| **本地 LM Studio** | 自动检测已加载模型 | `http://127.0.0.1:1234/v1` | 顶部「本地 LM Studio」一键自动检测本机服务器与已加载模型，无需 API Key，自动绕过系统代理 |
 | **OpenAI** | `gpt-4o-mini` | `https://api.openai.com/v1` | 标准 OpenAI 官方接口 |
 | **OpenRouter** | `openai/gpt-4o-mini` | `https://openrouter.ai/api/v1` | 多模型聚合路由 |
 | **OpenCode Zen** | `big-pickle` | `https://opencode.ai/zen/v1` | 兼容接入预设 |

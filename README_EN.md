@@ -195,7 +195,7 @@ All shortcuts can be customized in **Settings -> Hotkeys** with automatic combo 
 
 ### Built-in OpenAI-Compatible AI Presets
 
-Foxo ships with `11` quick presets, live `/models` discovery with fuzzy dropdown filtering (preserving custom manual entries), deterministic static System Prompt prefixes for server **Prompt Cache** hits, and automatic non-thinking speed flags:
+Foxo ships with `12` quick presets, live `/models` discovery with fuzzy dropdown filtering (preserving custom manual entries), and a top **Online AI / Local Ollama / Local LM Studio** mode switcher in **Settings -> Translation Source** (local modes auto-detect the running service and loaded/installed models with zero URL/API-key typing and automatic localhost proxy bypass, while seamlessly preserving and restoring your cloud profile when switching back), plus deterministic static System Prompt prefixes for server **Prompt Cache** hits and automatic non-thinking speed flags:
 
 | Preset | Default Model | Base URL | Notes |
 | :--- | :--- | :--- | :--- |
@@ -203,7 +203,8 @@ Foxo ships with `11` quick presets, live `/models` discovery with fuzzy dropdown
 | **Bailian Qwen-MT** | `qwen-mt-flash` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | Dedicated machine-translation model |
 | **DeepSeek Flash** | `deepseek-flash` | `https://api.deepseek.com/v1` | Cost-efficient natural game localization |
 | **Doubao** | `doubao-1-5-lite-32k` | `https://ark.cn-beijing.volces.com/api/v3` | Auto-disables thinking overhead |
-| **Local Ollama** | `qwen2.5:7b` | `http://localhost:11434/v1` | Offline local inference, no API key required |
+| **Local Ollama** | `qwen2.5:7b` (auto-detected) | `http://127.0.0.1:11434/v1` | One-click auto-detect for local Ollama models, no API key required, automatic localhost proxy bypass |
+| **Local LM Studio** | Auto-detected loaded model | `http://127.0.0.1:1234/v1` | One-click auto-detect for LM Studio local server & loaded models, no API key required, automatic localhost proxy bypass |
 | **OpenAI** | `gpt-4o-mini` | `https://api.openai.com/v1` | Standard OpenAI endpoint |
 | **OpenRouter** | `openai/gpt-4o-mini` | `https://openrouter.ai/api/v1` | Multi-model aggregator |
 | **OpenCode Zen** | `big-pickle` | `https://opencode.ai/zen/v1` | Compatible endpoint preset |

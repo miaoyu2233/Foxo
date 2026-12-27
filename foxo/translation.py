@@ -1,5 +1,6 @@
 """翻译核心：多翻译源（含 AI 结构化 JSON 批量翻译 + Prompt Cache 固定前缀 + 术语词典注入）"""
 
+import os
 import re
 import time
 import json
@@ -8,11 +9,37 @@ import hashlib
 import threading
 from collections import OrderedDict
 from http.cookiejar import DefaultCookiePolicy
+from urllib.parse import urlparse
 import requests
 from requests.adapters import HTTPAdapter
 from concurrent.futures import ThreadPoolExecutor
 
 from foxo.config import config, game_dict, get_general_dict
+
+_LOCAL_NO_PROXY = {'http': None, 'https': None}
+_EMBEDDING_MODEL_TOKENS = ('embed', 'bge-', 'rerank', 'e5-', 'gte-')
+
+
+def is_local_ai_url(url: str) -> bool:
+    """判断接口地址是否为本机回环地址（localhost / 127.0.0.1 / ::1）"""
+    raw = str(url or '').strip()
+    if not raw:
+        return False
+    if '://' not in raw:
+        raw = 'http://' + raw
+    try:
+        host = (urlparse(raw).hostname or '').strip().lower()
+    except Exception:
+        return False
+    return host in ('localhost', '127.0.0.1', '::1')
+
+
+def _is_embedding_model_id(mid: str) -> bool:
+    """判断模型 ID 是否疑似向量/重排模型，自动选用对话翻译模型时跳过"""
+    low = str(mid or '').strip().lower()
+    if not low:
+        return False
+    return any(tok in low for tok in _EMBEDDING_MODEL_TOKENS)
 
 
 def _get_general_glossary(src_lang=None):
@@ -111,17 +138,13 @@ def abort_cancel_event(cancel_event):
 def warmup_ai_connection(base_url, api_key=''):
     """后台预热 AI 接口 TLS/Keep-Alive 连接（按源站 60 秒内去重，本地地址跳过）"""
     url = str(base_url or '').strip()
-    if not url:
+    if not url or is_local_ai_url(url):
         return
     try:
-        from urllib.parse import urlparse
         parsed = urlparse(url)
     except Exception:
         return
     if parsed.scheme not in ('http', 'https') or not parsed.netloc:
-        return
-    host = (parsed.hostname or '').lower()
-    if not host or host in ('localhost', '127.0.0.1', '::1'):
         return
     origin = f'{parsed.scheme}://{parsed.netloc}'
     now = time.monotonic()
@@ -478,6 +501,8 @@ def _apply_ai_speed_options(payload, base_url, model):
     """针对主流模型关闭慢速深度思考，保证实时游戏翻译低延迟"""
     if not config.get('ai_disable_thinking', True):
         return payload
+    if is_local_ai_url(base_url):
+        return payload
     url_l = (base_url or '').lower()
     model_l = (model or '').lower()
     # 阿里云百炼 OpenAI 兼容接口（qwen-flash / qwen3 等）原生支持顶层 enable_thinking=False
@@ -681,6 +706,309 @@ def _build_models_endpoint(base_url):
     return url + '/models'
 
 
+def _normalize_local_origin(raw_url: str, default_port: int) -> str:
+    """将用户地址或 OLLAMA_HOST 规范化为 scheme://host:port 源站地址"""
+    raw = str(raw_url or '').strip()
+    if not raw:
+        return ''
+    if '://' not in raw:
+        raw = 'http://' + raw
+    try:
+        parsed = urlparse(raw)
+    except Exception:
+        return ''
+    scheme = parsed.scheme.lower() if parsed.scheme in ('http', 'https') else 'http'
+    host = (parsed.hostname or '').strip()
+    if not host:
+        return ''
+    if host in ('0.0.0.0', '::'):
+        host = '127.0.0.1'
+    try:
+        port = parsed.port
+    except ValueError:
+        return ''
+    if port is None:
+        port = int(default_port)
+    if ':' in host and not host.startswith('['):
+        host = f'[{host}]'
+    return f'{scheme}://{host}:{port}'
+
+
+def _local_probe_get_json(url: str, timeout: float):
+    """请求本地探测端点（回环地址显式绕过系统代理），返回 (status_code, json_data)"""
+    kwargs = {'headers': {'Accept': 'application/json'}, 'timeout': timeout}
+    if is_local_ai_url(url):
+        kwargs['proxies'] = dict(_LOCAL_NO_PROXY)
+    resp = None
+    try:
+        resp = _session.get(url, **kwargs)
+        code = int(getattr(resp, 'status_code', 0) or 0)
+        if code >= 400:
+            return code, None
+        try:
+            return code, resp.json()
+        except Exception:
+            return code, None
+    except Exception:
+        return None, None
+    finally:
+        if resp is not None:
+            try:
+                resp.close()
+            except Exception:
+                pass
+
+
+def _order_detected_models(all_models, loaded_models, embedding_ids=None):
+    """按 已加载非嵌入 -> 未加载非嵌入 -> 其余模型 去重排序，返回 (ordered_models, recommended_model)"""
+    embed_set = set(embedding_ids or ())
+    loaded_set = set(loaded_models or ())
+
+    loaded_non_embed = []
+    other_non_embed = []
+    remaining = []
+    seen = set()
+
+    def _is_embed(mid):
+        return (mid in embed_set) or _is_embedding_model_id(mid)
+
+    for mid in (loaded_models or ()):
+        m = str(mid or '').strip()
+        if not m or m in seen:
+            continue
+        seen.add(m)
+        if _is_embed(m):
+            remaining.append(m)
+        else:
+            loaded_non_embed.append(m)
+
+    for mid in (all_models or ()):
+        m = str(mid or '').strip()
+        if not m or m in seen:
+            continue
+        seen.add(m)
+        if _is_embed(m):
+            remaining.append(m)
+        elif m in loaded_set:
+            loaded_non_embed.append(m)
+        else:
+            other_non_embed.append(m)
+
+    ordered = loaded_non_embed + other_non_embed + remaining
+    if loaded_non_embed:
+        recommended = loaded_non_embed[0]
+    elif other_non_embed:
+        recommended = other_non_embed[0]
+    elif ordered:
+        recommended = ordered[0]
+    else:
+        recommended = ''
+    return ordered, recommended
+
+
+def detect_local_ai_service(backend: str, custom_base_url: str = '', timeout: float = 2.5) -> dict:
+    """自动探测本机运行的 Ollama 或 LM Studio 服务及其已安装/已加载模型列表"""
+    b = str(backend or '').strip().lower()
+    if b not in ('ollama', 'lmstudio'):
+        return {
+            'ok': False,
+            'running': False,
+            'backend': b,
+            'base_url': '',
+            'models': [],
+            'loaded_models': [],
+            'recommended_model': '',
+            'error': f'不支持的本地 AI 后端: {backend}',
+        }
+
+    default_port = 11434 if b == 'ollama' else 1234
+    origins = []
+
+    def _add_origin(val: str, require_local: bool = False):
+        norm = _normalize_local_origin(val, default_port)
+        if not norm:
+            return
+        if require_local and not is_local_ai_url(norm):
+            return
+        if norm not in origins:
+            origins.append(norm)
+
+    if custom_base_url:
+        _add_origin(custom_base_url, require_local=False)
+    if b == 'ollama':
+        env_host = os.environ.get('OLLAMA_HOST', '').strip()
+        if env_host:
+            _add_origin(env_host, require_local=True)
+        _add_origin('http://127.0.0.1:11434', require_local=True)
+        _add_origin('http://localhost:11434', require_local=True)
+    else:
+        _add_origin('http://127.0.0.1:1234', require_local=True)
+        _add_origin('http://localhost:1234', require_local=True)
+
+    probe_timeout = max(0.3, float(timeout or 2.5))
+
+    if b == 'ollama':
+        for origin in origins:
+            reachable = False
+            loaded = []
+            installed = []
+
+            code_ps, ps_data = _local_probe_get_json(f'{origin}/api/ps', probe_timeout)
+            if code_ps is not None:
+                reachable = True
+                if isinstance(ps_data, dict) and isinstance(ps_data.get('models'), list):
+                    for item in ps_data['models']:
+                        if isinstance(item, dict):
+                            mid = str(item.get('name') or item.get('model') or '').strip()
+                            if mid and mid not in loaded:
+                                loaded.append(mid)
+
+            code_tags, tags_data = _local_probe_get_json(f'{origin}/api/tags', probe_timeout)
+            if code_tags is not None:
+                reachable = True
+                if isinstance(tags_data, dict) and isinstance(tags_data.get('models'), list):
+                    for item in tags_data['models']:
+                        if isinstance(item, dict):
+                            mid = str(item.get('name') or item.get('model') or '').strip()
+                            if mid and mid not in installed:
+                                installed.append(mid)
+
+            if not installed:
+                code_v1, v1_data = _local_probe_get_json(f'{origin}/v1/models', probe_timeout)
+                if code_v1 is not None:
+                    reachable = True
+                    raw_list = []
+                    if isinstance(v1_data, dict):
+                        raw_list = v1_data.get('data') or v1_data.get('models') or []
+                    for item in raw_list:
+                        if isinstance(item, dict):
+                            mid = str(item.get('id') or item.get('name') or '').strip()
+                            if mid and mid not in installed:
+                                installed.append(mid)
+
+            if reachable:
+                ordered, recommended = _order_detected_models(installed, loaded)
+                base_url = f'{origin}/v1'
+                if ordered:
+                    return {
+                        'ok': True,
+                        'running': True,
+                        'backend': 'ollama',
+                        'base_url': base_url,
+                        'models': ordered,
+                        'loaded_models': loaded,
+                        'recommended_model': recommended,
+                        'error': '',
+                    }
+                return {
+                    'ok': False,
+                    'running': True,
+                    'backend': 'ollama',
+                    'base_url': base_url,
+                    'models': [],
+                    'loaded_models': [],
+                    'recommended_model': '',
+                    'error': '已检测到 Ollama 服务，但尚未下载任何模型（请先执行 ollama pull）',
+                }
+
+        return {
+            'ok': False,
+            'running': False,
+            'backend': 'ollama',
+            'base_url': 'http://127.0.0.1:11434/v1',
+            'models': [],
+            'loaded_models': [],
+            'recommended_model': '',
+            'error': '未检测到本地 Ollama 服务（默认端口 11434），请先启动 Ollama',
+        }
+
+    # LM Studio
+    for origin in origins:
+        reachable = False
+        loaded = []
+        all_models = []
+        embed_ids = set()
+        got_v0 = False
+
+        code_v0, v0_data = _local_probe_get_json(f'{origin}/api/v0/models', probe_timeout)
+        if code_v0 is not None:
+            reachable = True
+            items = None
+            if isinstance(v0_data, dict) and isinstance(v0_data.get('data'), list):
+                items = v0_data['data']
+            elif isinstance(v0_data, list):
+                items = v0_data
+            if items is not None:
+                got_v0 = True
+                for item in items:
+                    if not isinstance(item, dict):
+                        continue
+                    mid = str(item.get('id') or item.get('name') or '').strip()
+                    if not mid:
+                        continue
+                    if mid not in all_models:
+                        all_models.append(mid)
+                    mtype = str(item.get('type') or '').strip().lower()
+                    if mtype == 'embeddings' or _is_embedding_model_id(mid):
+                        embed_ids.add(mid)
+                    state = str(item.get('state') or '').strip().lower()
+                    if state == 'loaded' and mid not in loaded:
+                        loaded.append(mid)
+
+        code_v1, v1_data = _local_probe_get_json(f'{origin}/v1/models', probe_timeout)
+        if code_v1 is not None:
+            reachable = True
+            raw_v1 = []
+            if isinstance(v1_data, dict) and isinstance(v1_data.get('data'), list):
+                raw_v1 = v1_data['data']
+            for item in raw_v1:
+                if not isinstance(item, dict):
+                    continue
+                mid = str(item.get('id') or item.get('name') or '').strip()
+                if not mid:
+                    continue
+                if mid not in all_models:
+                    all_models.append(mid)
+                if not got_v0 and mid not in loaded:
+                    loaded.append(mid)
+
+        if reachable:
+            ordered, recommended = _order_detected_models(all_models, loaded, embedding_ids=embed_ids)
+            base_url = f'{origin}/v1'
+            if ordered:
+                return {
+                    'ok': True,
+                    'running': True,
+                    'backend': 'lmstudio',
+                    'base_url': base_url,
+                    'models': ordered,
+                    'loaded_models': loaded,
+                    'recommended_model': recommended,
+                    'error': '',
+                }
+            return {
+                'ok': False,
+                'running': True,
+                'backend': 'lmstudio',
+                'base_url': base_url,
+                'models': [],
+                'loaded_models': [],
+                'recommended_model': '',
+                'error': '已检测到 LM Studio 服务，但尚未加载模型（请在 LM Studio 中加载模型并开启本地服务器）',
+            }
+
+    return {
+        'ok': False,
+        'running': False,
+        'backend': 'lmstudio',
+        'base_url': 'http://127.0.0.1:1234/v1',
+        'models': [],
+        'loaded_models': [],
+        'recommended_model': '',
+        'error': '未检测到本地 LM Studio 服务（默认端口 1234），请先启动 LM Studio 并开启本地服务器',
+    }
+
+
 def fetch_ai_models(base_url, api_key='', timeout=10):
     """从 OpenAI 兼容接口拉取官方模型列表，返回 (models, error_msg)"""
     endpoint = _build_models_endpoint(base_url)
@@ -692,8 +1020,12 @@ def fetch_ai_models(base_url, api_key='', timeout=10):
     if key:
         headers['Authorization'] = f'Bearer {key}'
 
+    req_kwargs = {'headers': headers, 'timeout': timeout}
+    if is_local_ai_url(endpoint):
+        req_kwargs['proxies'] = dict(_LOCAL_NO_PROXY)
+
     try:
-        resp = _session.get(endpoint, headers=headers, timeout=timeout)
+        resp = _session.get(endpoint, **req_kwargs)
     except Exception as e:
         return [], f'网络请求失败: {e}'
 
@@ -753,12 +1085,12 @@ def fetch_ai_models(base_url, api_key='', timeout=10):
 
 
 def translate_ai(text, src='ja', dest='zh-CN', api_key='', base_url='', model=''):
-    """AI 单条翻译（OpenAI 兼容接口：阿里云百炼 / DeepSeek / OpenAI / 豆包 / Ollama）"""
+    """AI 单条翻译（OpenAI 兼容接口：阿里云百炼 / DeepSeek / OpenAI / 豆包 / 本地 Ollama / LM Studio）"""
     if not model:
         return None
     url_norm = (base_url or 'https://api.openai.com/v1').rstrip('/')
-    # 本地 Ollama 允许空 api_key
-    is_local = 'localhost' in url_norm or '127.0.0.1' in url_norm
+    # 本地 Ollama / LM Studio 允许空 api_key
+    is_local = is_local_ai_url(url_norm)
     if not api_key and not is_local:
         return None
 
@@ -784,8 +1116,12 @@ def translate_ai(text, src='ja', dest='zh-CN', api_key='', base_url='', model=''
     }
     _apply_ai_speed_options(payload, url_norm, model)
 
+    post_kwargs = {'json': payload, 'headers': headers, 'timeout': 15}
+    if is_local:
+        post_kwargs['proxies'] = dict(_LOCAL_NO_PROXY)
+
     try:
-        resp = _session.post(endpoint, json=payload, headers=headers, timeout=15)
+        resp = _session.post(endpoint, **post_kwargs)
         result = resp.json()
         if 'choices' in result and result['choices']:
             msg = result['choices'][0].get('message') or {}
@@ -1122,7 +1458,7 @@ def translate_ai_chunk(batch, sys_prompt, src='ja', dest='zh-CN', api_key='', ba
         return {}, '未配置 AI 模型'
 
     url_norm = (base_url or 'https://api.openai.com/v1').rstrip('/')
-    is_local = 'localhost' in url_norm or '127.0.0.1' in url_norm
+    is_local = is_local_ai_url(url_norm)
     if not api_key and not is_local:
         return {}, '未配置 AI API Key'
 
@@ -1224,6 +1560,14 @@ def translate_ai_chunk(batch, sys_prompt, src='ja', dest='zh-CN', api_key='', ba
         err_label = 'AI 思考耗时超限，未输出译文' if (has_reasoning and finish_reason == 'length') else 'AI 返回为空'
         return False, err_label
 
+    def _chunk_post(req_payload, stream=True):
+        kwargs = {'json': req_payload, 'headers': headers, 'timeout': (10, 25)}
+        if stream:
+            kwargs['stream'] = True
+        if is_local:
+            kwargs['proxies'] = dict(_LOCAL_NO_PROXY)
+        return _session.post(endpoint, **kwargs)
+
     try:
         while True:
             streamed_out.clear()
@@ -1233,7 +1577,7 @@ def translate_ai_chunk(batch, sys_prompt, src='ja', dest='zh-CN', api_key='', ba
             if cancel_event is not None and cancel_event.is_set():
                 return {}, ''
             t0 = time.perf_counter()
-            resp = _session.post(endpoint, json=payload, headers=headers, timeout=(10, 25), stream=True)
+            resp = _chunk_post(payload, stream=True)
             _register_active_response(cancel_event, resp)
             if cancel_event is not None and cancel_event.is_set():
                 return {}, ''
@@ -1248,7 +1592,7 @@ def translate_ai_chunk(batch, sys_prompt, src='ja', dest='zh-CN', api_key='', ba
                 if cancel_event is not None and cancel_event.is_set():
                     return {}, ''
                 t0 = time.perf_counter()
-                resp = _session.post(endpoint, json=payload, headers=headers, timeout=(10, 25), stream=True)
+                resp = _chunk_post(payload, stream=True)
                 _register_active_response(cancel_event, resp)
                 if cancel_event is not None and cancel_event.is_set():
                     return {}, ''
@@ -1286,7 +1630,7 @@ def translate_ai_chunk(batch, sys_prompt, src='ja', dest='zh-CN', api_key='', ba
                     for sk in drop_speed_opts:
                         payload.pop(sk, None)
                     t0 = time.perf_counter()
-                    resp = _session.post(endpoint, json=payload, headers=headers, timeout=(10, 25), stream=True)
+                    resp = _chunk_post(payload, stream=True)
                     _register_active_response(cancel_event, resp)
                     if cancel_event is not None and cancel_event.is_set():
                         return {}, ''
@@ -1300,7 +1644,7 @@ def translate_ai_chunk(batch, sys_prompt, src='ja', dest='zh-CN', api_key='', ba
                     fallback_payload.pop('stream', None)
                     fallback_payload.pop('stream_options', None)
                     t0 = time.perf_counter()
-                    resp = _session.post(endpoint, json=fallback_payload, headers=headers, timeout=(10, 25))
+                    resp = _chunk_post(fallback_payload, stream=False)
                     _register_active_response(cancel_event, resp)
                     if cancel_event is not None and cancel_event.is_set():
                         return {}, ''
@@ -1432,7 +1776,7 @@ def translate_ai_batch(texts, src='ja', dest='zh-CN', api_key='', base_url='', m
         return None
 
     url_norm = (base_url or 'https://api.openai.com/v1').rstrip('/')
-    is_local = 'localhost' in url_norm or '127.0.0.1' in url_norm
+    is_local = is_local_ai_url(url_norm)
     if not api_key and not is_local:
         return None
 
@@ -1627,7 +1971,7 @@ def translate_one(text, src='ja', dest='zh-CN', provider=None):
         api_key = ai_cfg.get('api_key', '')
         base_url = ai_cfg.get('base_url', '')
         model = ai_cfg.get('model', '')
-        is_local = 'localhost' in base_url or '127.0.0.1' in base_url
+        is_local = is_local_ai_url(base_url)
         if model and (api_key or is_local):
             translated_parts = []
             for s in sentences:

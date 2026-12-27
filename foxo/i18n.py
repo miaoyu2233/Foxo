@@ -267,6 +267,49 @@ _TRANSLATIONS = {
     'DeepSeek Flash': {'en': 'DeepSeek Flash'},
     '豆包': {'en': 'Doubao'},
     '本地 Ollama': {'en': 'Local Ollama'},
+    '本地 LM Studio': {'en': 'Local LM Studio'},
+    '在线 AI': {'en': 'Online AI'},
+    'Ollama · {name}': {'en': 'Ollama · {name}'},
+    'LM Studio · {name}': {'en': 'LM Studio · {name}'},
+    '自动检测本机 Ollama 服务与已下载模型，无需填写地址或 API Key，本地推理自动绕过系统代理。': {
+        'en': 'Auto-detects local Ollama service and installed models with no URL or API key required; bypasses system proxies automatically.'
+    },
+    '自动检测本机 LM Studio 服务与已加载模型，无需填写地址或 API Key，本地推理自动绕过系统代理。': {
+        'en': 'Auto-detects local LM Studio service and loaded models with no URL or API key required; bypasses system proxies automatically.'
+    },
+    '本地 {name} 自动检测': {'en': 'Local {name} Auto-Detect'},
+    '正在自动检测本地 {name}...': {'en': 'Auto-detecting local {name}...'},
+    '重新检测': {'en': 'Detect Again'},
+    '检测中...': {'en': 'Detecting...'},
+    '当前模型': {'en': 'Model'},
+    '检测模型中...': {'en': 'Detecting models...'},
+    '暂未检测到可用模型': {'en': 'No available models detected'},
+    '{model}（已加载）': {'en': '{model} (Loaded)'},
+    '接口地址：{url} · 无需 API Key': {'en': 'Endpoint: {url} · No API key required'},
+    '已检测到本地 {name}（{n} 个模型），已自动选用 {model}': {
+        'en': 'Detected local {name} ({n} model(s)); auto-selected {model}'
+    },
+    '已检测到本地 {name}（{n} 个模型），当前使用 {model}': {
+        'en': 'Detected local {name} ({n} model(s)); active: {model}'
+    },
+    '已检测到 {name} 服务，但未找到可用模型': {
+        'en': 'Detected {name} service, but no models are available'
+    },
+    '未检测到本地 {name} 服务，请先启动后点击重新检测': {
+        'en': 'Local {name} service not detected. Please start it and click Detect Again'
+    },
+    '已检测到 Ollama 服务，但尚未下载任何模型（请先执行 ollama pull）': {
+        'en': 'Ollama service detected, but no models are installed (run ollama pull first)'
+    },
+    '未检测到本地 Ollama 服务（默认端口 11434），请先启动 Ollama': {
+        'en': 'Local Ollama service not detected (default port 11434). Please start Ollama first'
+    },
+    '已检测到 LM Studio 服务，但尚未加载模型（请在 LM Studio 中加载模型并开启本地服务器）': {
+        'en': 'LM Studio service detected, but no models are loaded (load a model and start the local server in LM Studio)'
+    },
+    '未检测到本地 LM Studio 服务（默认端口 1234），请先启动 LM Studio 并开启本地服务器': {
+        'en': 'Local LM Studio service not detected (default port 1234). Please start LM Studio and enable the local server'
+    },
     'OpenAI': {'en': 'OpenAI'},
     'OpenRouter': {'en': 'OpenRouter'},
     'OpenCode Zen': {'en': 'OpenCode Zen'},
@@ -1017,6 +1060,9 @@ _TRANSLATIONS = {
     '当前游戏：{name}（{nt} 术语 / {ne} 直替）': {'en': 'Active Game: {name} ({nt} terms / {ne} entries)'},
     '当前未启用游戏专属词库包，点击选择或创建专属游戏': {'en': 'No game pack enabled. Click to select or create a custom game pack.'},
     '配置 AI 兼容接口与快捷预设': {'en': 'Configure AI-compatible APIs and quick presets'},
+    '支持阿里云百炼 / DeepSeek / 豆包 / OpenAI / OpenRouter / OpenCode / Gemini / Grok，结合词库精准翻译游戏文本。': {
+        'en': 'Supports Alibaba Bailian / DeepSeek / Doubao / OpenAI / OpenRouter / OpenCode / Gemini / Grok with game glossary support.'
+    },
     '支持阿里云百炼 / DeepSeek / 豆包 / OpenAI / OpenRouter / OpenCode / Gemini / Grok / 本地 Ollama，结合词库精准翻译日语游戏。': {
         'en': 'Supports Alibaba Bailian / DeepSeek / Doubao / OpenAI / OpenRouter / OpenCode / Gemini / Grok / Local Ollama with game glossary support.'
     },

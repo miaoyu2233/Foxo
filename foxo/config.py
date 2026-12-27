@@ -123,7 +123,8 @@ AI_PRESETS = [
     ('百炼 Qwen-MT', 'https://dashscope.aliyuncs.com/compatible-mode/v1', 'qwen-mt-flash'),
     ('DeepSeek Flash', 'https://api.deepseek.com/v1', 'deepseek-flash'),
     ('豆包', 'https://ark.cn-beijing.volces.com/api/v3', 'doubao-1-5-lite-32k'),
-    ('本地 Ollama', 'http://localhost:11434/v1', 'qwen2.5:7b'),
+    ('本地 Ollama', 'http://127.0.0.1:11434/v1', 'qwen2.5:7b'),
+    ('本地 LM Studio', 'http://127.0.0.1:1234/v1', ''),
     ('OpenAI', 'https://api.openai.com/v1', 'gpt-4o-mini'),
     ('OpenRouter', 'https://openrouter.ai/api/v1', 'openai/gpt-4o-mini'),
     ('OpenCode Zen', 'https://opencode.ai/zen/v1', 'big-pickle'),
@@ -131,6 +132,11 @@ AI_PRESETS = [
     ('xAI Grok', 'https://api.x.ai/v1', 'grok-4-fast'),
     ('OpenDesign Go', 'https://amr-link.open-design.ai/v1', 'deepseek-v4.1-flash-eco'),
 ]
+
+LOCAL_AI_BACKENDS = {
+    'ollama': 'http://127.0.0.1:11434/v1',
+    'lmstudio': 'http://127.0.0.1:1234/v1',
+}
 
 # ============================================================
 # 默认配置（已针对《蓝色星原：旅谣》3D 动态场景与高密日文 UI 调优）
@@ -161,6 +167,8 @@ DEFAULT_CONFIG = {
         'api_key': '',
         'model': 'qwen-flash',
     },
+    'ai_mode': 'cloud',             # AI 接口模式: 'cloud'（在线 AI） | 'ollama' | 'lmstudio'
+    'ai_cloud_profile': {},         # 切换本地模型前自动快照的在线 AI 配置（保留 URL / API Key / 模型）
     'ai_disable_thinking': True,    # 翻译直出模式（关闭深度思考，大幅降低延迟）
     'ai_use_glossary': True,        # 将游戏术语词典注入 AI 固定前缀（吃满 Prompt Cache）
     'ai_turbo_concurrency': True,   # AI 高并发极速模式（细粒度并发分片 + 长句快车道）
@@ -275,6 +283,23 @@ def load_config():
                 merged.pop('game_dict', None)
                 if merged.get('translation_source') not in ('ai', 'baidu', 'youdao', 'deepl'):
                     merged['translation_source'] = 'ai'
+                if 'ai_mode' not in cfg or merged.get('ai_mode') not in ('cloud', 'ollama', 'lmstudio'):
+                    ai_url_low = str((merged.get('ai') or {}).get('base_url') or '').lower()
+                    if ':11434' in ai_url_low:
+                        merged['ai_mode'] = 'ollama'
+                    elif ':1234' in ai_url_low:
+                        merged['ai_mode'] = 'lmstudio'
+                    else:
+                        merged['ai_mode'] = 'cloud'
+                raw_cloud = merged.get('ai_cloud_profile')
+                if isinstance(raw_cloud, dict):
+                    merged['ai_cloud_profile'] = {
+                        pk: str(raw_cloud[pk])
+                        for pk in ('base_url', 'api_key', 'model')
+                        if pk in raw_cloud and isinstance(raw_cloud[pk], str)
+                    }
+                else:
+                    merged['ai_cloud_profile'] = {}
                 merged['first_run_completed'] = True
                 merged['language'] = 'zh'
                 if merged.get('src_lang') not in SUPPORTED_SRC_LANGS:

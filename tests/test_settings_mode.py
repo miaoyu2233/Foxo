@@ -60,6 +60,7 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
     def test_mode_toggle_position_and_tab_visibility(self):
         config['settings_mode'] = 'simple'
         config['translation_source'] = 'ai'
+        config['ai_mode'] = 'cloud'
         panel = None
         try:
             with patch('foxo.ui.settings_window.save_config') as mock_save:
@@ -265,6 +266,29 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
             '正在下载 {name} 模型... {pct}%',
             '正在下载 {name} 模型... {mb:.1f}MB',
             '模型下载失败：{err}',
+            '在线 AI',
+            '本地 Ollama',
+            '本地 LM Studio',
+            '自动检测本机 Ollama 服务与已下载模型，无需填写地址或 API Key，本地推理自动绕过系统代理。',
+            '自动检测本机 LM Studio 服务与已加载模型，无需填写地址或 API Key，本地推理自动绕过系统代理。',
+            '本地 {name} 自动检测',
+            '正在自动检测本地 {name}...',
+            '重新检测',
+            '检测中...',
+            '当前模型',
+            '检测模型中...',
+            '暂未检测到可用模型',
+            '{model}（已加载）',
+            '接口地址：{url} · 无需 API Key',
+            '已检测到本地 {name}（{n} 个模型），已自动选用 {model}',
+            '已检测到本地 {name}（{n} 个模型），当前使用 {model}',
+            '已检测到 {name} 服务，但未找到可用模型',
+            '未检测到本地 {name} 服务，请先启动后点击重新检测',
+            '已检测到 Ollama 服务，但尚未下载任何模型（请先执行 ollama pull）',
+            '未检测到本地 Ollama 服务（默认端口 11434），请先启动 Ollama',
+            '已检测到 LM Studio 服务，但尚未加载模型（请在 LM Studio 中加载模型并开启本地服务器）',
+            '未检测到本地 LM Studio 服务（默认端口 1234），请先启动 LM Studio 并开启本地服务器',
+            '支持阿里云百炼 / DeepSeek / 豆包 / OpenAI / OpenRouter / OpenCode / Gemini / Grok，结合词库精准翻译游戏文本。',
         ]
         try:
             with patch('foxo.config.save_config'):
@@ -1140,6 +1164,172 @@ class TestSettingsSimpleAndProMode(unittest.TestCase):
             config['ocr_warmup'] = orig_warmup
             with patch('foxo.config.save_config'):
                 set_language(orig_lang)
+
+    def test_local_ollama_and_lmstudio_zero_config_auto_detect_ui(self):
+        """验证翻译源页 在线 AI / 本地 Ollama / 本地 LM Studio 切换、云端快照保留、自动检测与无线程泄漏"""
+        import copy
+        from foxo.ui.settings_window import SettingsWindow, _TestTranslationThread
+
+        orig_lang = get_language()
+        orig_warmup = config.get('ocr_warmup', True)
+        orig_mode = config.get('ai_mode', 'cloud')
+        orig_cloud = copy.deepcopy(config.get('ai_cloud_profile', {}))
+        orig_ai = copy.deepcopy(config.get('ai', {}))
+        config['ocr_warmup'] = False
+        config['ai_mode'] = 'cloud'
+        config['ai_cloud_profile'] = {}
+        config['ai'] = {
+            'base_url': 'https://api.deepseek.com/v1',
+            'api_key': 'sk-cloud-keep-123',
+            'model': 'deepseek-chat',
+        }
+
+        ollama_ok = {
+            'ok': True,
+            'running': True,
+            'backend': 'ollama',
+            'base_url': 'http://127.0.0.1:11434/v1',
+            'models': ['qwen2.5:7b', 'gemma3:4b'],
+            'loaded_models': ['qwen2.5:7b'],
+            'recommended_model': 'qwen2.5:7b',
+            'error': '',
+        }
+        lmstudio_ok = {
+            'ok': True,
+            'running': True,
+            'backend': 'lmstudio',
+            'base_url': 'http://127.0.0.1:1234/v1',
+            'models': ['qwen2.5-7b-instruct', 'llama-3.1-8b'],
+            'loaded_models': ['qwen2.5-7b-instruct'],
+            'recommended_model': 'qwen2.5-7b-instruct',
+            'error': '',
+        }
+        lmstudio_down = {
+            'ok': False,
+            'running': False,
+            'backend': 'lmstudio',
+            'base_url': 'http://127.0.0.1:1234/v1',
+            'models': [],
+            'loaded_models': [],
+            'recommended_model': '',
+            'error': '未检测到本地 LM Studio 服务（默认端口 1234），请先启动 LM Studio 并开启本地服务器',
+        }
+
+        detect_state = {'lmstudio': lmstudio_ok}
+
+        def _fake_detect(backend, custom_base_url='', timeout=2.5):
+            if backend == 'ollama':
+                return dict(ollama_ok)
+            return dict(detect_state['lmstudio'])
+
+        win = None
+        try:
+            with patch('foxo.config.save_config'), \
+                 patch('foxo.ui.settings_window.save_config'), \
+                 patch('foxo.ui.settings_window.detect_local_ai_service', side_effect=_fake_detect) as mock_detect, \
+                 patch('foxo.ui.settings_window.GlobalHotkeyManager.register_defaults'), \
+                 patch('foxo.ui.settings_window.SettingsWindow._preload_ocr'), \
+                 patch('foxo.ui.settings_window.QSystemTrayIcon.show'), \
+                 patch('foxo.ui.settings_window.translate_pool.shutdown'):
+                set_language('zh')
+                win = SettingsWindow()
+                win.setAttribute(Qt.WA_DontShowOnScreen, True)
+                win.show()
+                sp = win.settings_panel
+                sp._switch_tab('provider')
+                self.app.processEvents()
+
+                self.assertIsNotNone(sp._ai_mode_seg)
+                self.assertEqual(sp._ai_mode_seg.current_key(), 'cloud')
+                self.assertEqual(config['ai']['api_key'], 'sk-cloud-keep-123')
+
+                def _wait_detect():
+                    th = sp._local_detect_thread
+                    if th is not None:
+                        th.wait(2000)
+                    self.app.processEvents()
+
+                # 1. 切换至本地 Ollama：快照云端配置、自动检测并填充下拉框（已加载标记 + 原始模型 ID）
+                sp._on_ai_mode_changed('ollama')
+                _wait_detect()
+
+                self.assertEqual(config['ai_mode'], 'ollama')
+                self.assertEqual(config['ai_cloud_profile'].get('api_key'), 'sk-cloud-keep-123')
+                self.assertEqual(config['ai_cloud_profile'].get('base_url'), 'https://api.deepseek.com/v1')
+                self.assertEqual(config['ai_cloud_profile'].get('model'), 'deepseek-chat')
+                self.assertEqual(config['ai']['base_url'], 'http://127.0.0.1:11434/v1')
+                self.assertEqual(config['ai']['api_key'], '')
+                self.assertEqual(config['ai']['model'], 'qwen2.5:7b')
+                self.assertIsNotNone(sp._local_model_combo)
+                self.assertTrue(sp._local_model_combo.isEnabled())
+                self.assertEqual(sp._local_model_combo.count(), 2)
+                self.assertEqual(sp._local_model_combo.itemText(0), tr('{model}（已加载）', model='qwen2.5:7b'))
+                self.assertEqual(sp._local_model_combo.itemData(0), 'qwen2.5:7b')
+                self.assertEqual(sp._local_model_combo.itemText(1), 'gemma3:4b')
+                self.assertEqual(sp._local_model_combo.itemData(1), 'gemma3:4b')
+                self.assertIn('qwen2.5:7b', sp._local_status_lbl.text())
+                self.assertIn('http://127.0.0.1:11434/v1', sp._local_endpoint_lbl.text())
+
+                # 手动切换下拉框到第二个模型：立即写入原始 model ID
+                sp._local_model_combo.setCurrentIndex(1)
+                self.app.processEvents()
+                self.assertEqual(config['ai']['model'], 'gemma3:4b')
+
+                # 主页模型栏与测试翻译链路均认可空 api_key + 有效本地模型
+                win._refresh_model_latency_bar()
+                self.assertEqual(win.model_info_label.text(), 'Ollama · gemma3:4b')
+                with patch('foxo.translation.translate_ai_chunk', return_value=({0: '魔法攻击力提升15%'}, None)) as mock_chunk:
+                    th = _TestTranslationThread('魔法攻撃力が15%上昇', 'ai')
+                    results = []
+                    th.completed.connect(results.append)
+                    th.run()
+                    self.assertTrue(results and results[0]['ok'])
+                    self.assertEqual(mock_chunk.call_args.kwargs.get('api_key'), '')
+                    self.assertEqual(mock_chunk.call_args.kwargs.get('model'), 'gemma3:4b')
+
+                # 2. 切换至本地 LM Studio：自动检测已加载模型，再验证服务未启动状态
+                sp._on_ai_mode_changed('lmstudio')
+                _wait_detect()
+                self.assertEqual(config['ai_mode'], 'lmstudio')
+                self.assertEqual(config['ai']['base_url'], 'http://127.0.0.1:1234/v1')
+                self.assertEqual(config['ai']['api_key'], '')
+                self.assertEqual(config['ai']['model'], 'qwen2.5-7b-instruct')
+                self.assertEqual(sp._local_model_combo.itemData(0), 'qwen2.5-7b-instruct')
+                self.assertEqual(sp._local_model_combo.itemText(0), tr('{model}（已加载）', model='qwen2.5-7b-instruct'))
+
+                # 服务未启动时清晰提示且禁用下拉框
+                detect_state['lmstudio'] = lmstudio_down
+                sp._start_local_ai_detect('lmstudio')
+                _wait_detect()
+                self.assertFalse(sp._local_model_combo.isEnabled())
+                self.assertIn('LM Studio', sp._local_status_lbl.text())
+
+                # 3. 切回在线 AI：云端 API Key / URL / 模型完整恢复
+                sp._on_ai_mode_changed('cloud')
+                self.app.processEvents()
+                self.assertEqual(config['ai_mode'], 'cloud')
+                self.assertEqual(config['ai']['base_url'], 'https://api.deepseek.com/v1')
+                self.assertEqual(config['ai']['api_key'], 'sk-cloud-keep-123')
+                self.assertEqual(config['ai']['model'], 'deepseek-chat')
+                self.assertEqual(sp._ai_key_edit.text(), 'sk-cloud-keep-123')
+                self.assertEqual(sp._ai_url_edit.text(), 'https://api.deepseek.com/v1')
+                self.assertGreaterEqual(mock_detect.call_count, 3)
+
+                # 验证关闭时无残留线程
+                sp.wait_threads(2000)
+                self.assertIsNone(sp._local_detect_thread)
+                self.assertEqual(len(sp._retiring_threads), 0)
+        finally:
+            config['ocr_warmup'] = orig_warmup
+            config['ai_mode'] = orig_mode
+            config['ai_cloud_profile'] = orig_cloud
+            config['ai'] = orig_ai
+            with patch('foxo.config.save_config'):
+                set_language(orig_lang)
+            if win is not None:
+                win.overlay.close()
+                win.close()
+                self.app.processEvents()
 
 
 if __name__ == '__main__':
